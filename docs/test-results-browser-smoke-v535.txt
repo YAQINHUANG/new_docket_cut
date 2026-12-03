@@ -63,7 +63,7 @@
   system_restore: theme=dark, stored=null
 [深色模式] 结果: PASS
 
-[v5.35] 测试报告已保存: E:\Qin\ai\new_docket_cut\docs\test-results-browser-v535\report-v535.json
+[v5.35] 测试报告已保存: {repo}\docs\test-results-browser-v535\report-v535.json
 
 === v5.35 测试汇总 ===
 S-5 CSP nonce:           PASS

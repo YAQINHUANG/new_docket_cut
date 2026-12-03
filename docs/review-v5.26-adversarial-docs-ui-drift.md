@@ -72,7 +72,7 @@
 
 ### §4.1 TC-1 TestPanicPathLogTruncation 新增 — ✅ 通过（行号引用精确）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go:1032-1156`
+- **代码位置**：`{repo}\internal\api\ai_plan_async_test.go:1032-1156`
 - **新增内容**：`TestPanicPathLogTruncation` 测试函数，验证 panic 路径 `log.Printf` 的 `r` 参数被 `truncateForLog` 截断至 500 字符
 - **行号引用核实**：
   - 行 1038 注释：`api.go:6001 panicMsg = truncateForLog("internal panic: "+rStr, 500)`
@@ -91,7 +91,7 @@
 
 ### §4.2 TC-2 TestMarshalFailureLastErrorTruncation 末尾追加单元断言 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go:1008-1029`
+- **代码位置**：`{repo}\internal\api\ai_plan_async_test.go:1008-1029`
 - **新增内容**：在 `TestMarshalFailureLastErrorTruncation` 末尾追加 TC-2 单元断言（断言 5-7），通过直接调用 `truncateForLog` 构造 600 字符 merr 验证截断分支
 - **版本号引用**：
   - 行 1008：`v5.26 P2-V25-TC-2: 验证截断分支被真实触发。` ✅
@@ -104,7 +104,7 @@
 
 #### §4.3.1 矩阵主表（ai_plan_async_test.go:273-281）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go:273-281`
+- **代码位置**：`{repo}\internal\api\ai_plan_async_test.go:273-281`
 - **矩阵内容**（4 行 × 4 列）：
 
   | 测试 | 路径 | 覆盖点 | 不覆盖 |
@@ -154,7 +154,7 @@
 
 ### §4.4 ai_plan_shutdown_test.go 计数逻辑修复（P2-CORR-v5.25-1）— ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_shutdown_test.go:446-465`
+- **代码位置**：`{repo}\internal\api\ai_plan_shutdown_test.go:446-465`
 - **修复内容**：计数逻辑从 `strings.Count(funcBody, "s.shutdownCtx.Err()")` 改为行扫描 + 跳过注释行
 - **版本号引用**：
   - 行 412：`v5.26 P2-CORR-v5.25-1: 计数逻辑已改为行扫描` ✅
@@ -165,7 +165,7 @@
 
 ### §4.5 selftest.sh 脚本健壮性修复 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\scripts\verify_no_test_helpers_selftest.sh:30-64`
+- **代码位置**：`{repo}\scripts\verify_no_test_helpers_selftest.sh:30-64`
 - **修复内容**：
   1. cleanup() cp 错误检测 + rm 移入 cp 成功分支（行 30-48）
   2. 步骤 1 备份 cp 错误检测改为 rm -f + exit 1（行 52-56）
@@ -191,7 +191,7 @@
 
 ### §4.6 TC-5 EditorPage.test.tsx failed 文案断言 — ⚠️ 发现 P2-DOC-NEW-2
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\web\src\EditorPage.test.tsx:668-699`
+- **代码位置**：`{repo}\web\src\EditorPage.test.tsx:668-699`
 - **新增内容**：`it("v5.26 P2-V25-TC-5: failed 文案显式含「失败」+「重试」两个关键词", ...)` 测试
 - **用户文案契约核对**：
   - 测试断言（行 694-696）：
@@ -224,7 +224,7 @@
 
 #### §4.6.1 P2-DOC-NEW-2（P2）— 注释引用生产代码省略对象前缀
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\web\src\EditorPage.test.tsx:673`
+- **代码位置**：`{repo}\web\src\EditorPage.test.tsx:673`
 - **事实**：
   - 行 673 注释：`// 关联生产代码：EditorPage.tsx:1177 setLastError(`AI 计划生成失败：${last_error || "未知错误"}，可重试`)。`
   - 实际 `EditorPage.tsx:1177`：`setLastError(`AI 计划生成失败：${status.last_error || "未知错误"}，可重试`);`
@@ -391,6 +391,6 @@ v5.26 文档/UI 一致性维度本轮 4 个文件改动审核结果：
 
 **审核时间**：2026-07-22
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.26-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.26-adversarial-docs-ui-drift.md`
 
 **问题计数**：**0 P0 / 0 P1 / 2 P2 新发现**（P2-DOC-NEW-1 TC-7 矩阵标题措辞瑕疵 / P2-DOC-NEW-2 EditorPage.test.tsx 注释引用省略对象前缀），不阻塞 v5.26 tag

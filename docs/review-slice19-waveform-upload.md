@@ -40,7 +40,7 @@ allowed := map[string]bool{".mp4": true, ".mov": true, ".mkv": true, ".avi": tru
 
 **修复建议**:
 
-在 `uploadSourceHandler` 中添加大小检查（`e:\Qin\ai\new_docket_cut\internal\api\api.go` 第 892 行之后）：
+在 `uploadSourceHandler` 中添加大小检查（`{repo}\internal\api\api.go` 第 892 行之后）：
 
 ```go
 // 限制上传文件大小为 2GB
@@ -101,7 +101,7 @@ ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 
 对于长视频（NAS 场景下常见），这可能导致容器 OOM。
 
-**修复建议**: 使用流式读取（`cmd.StdoutPipe`）边读边降采样，避免全量缓冲。在 `e:\Qin\ai\new_docket_cut\internal\media\waveform.go` 中替换 `ExtractWaveform`：
+**修复建议**: 使用流式读取（`cmd.StdoutPipe`）边读边降采样，避免全量缓冲。在 `{repo}\internal\media\waveform.go` 中替换 `ExtractWaveform`：
 
 ```go
 func ExtractWaveform(ctx context.Context, ffmpegBin, srcPath, outPath string, buckets int) error {
@@ -262,7 +262,7 @@ cmd := exec.CommandContext(ctx, ffmpegBin,
 
 **问题**: 波形数据代表整个源文件的音频（200 个桶覆盖源全时长），但渲染时将整个波形映射到每个 clip 的宽度内，未考虑 clip 的 `in_frame`/`out_frame` 范围。
 
-当前代码（`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx` 第 170-193 行）：
+当前代码（`{repo}\web\src\Timeline.tsx` 第 170-193 行）：
 
 ```javascript
 const samples = Math.min(waveData.length, Math.floor(wClip));
@@ -376,7 +376,7 @@ useEffect(() => {
 
 **问题**: 上传按钮在 `uploading` 状态下未禁用，用户可在上传过程中再次点击触发并发上传。两个上传的 `onProgress` 回调交替更新 `uploadPct`，进度条会跳跃。
 
-**修复建议**: 在 `e:\Qin\ai\new_docket_cut\web\src\SourceBrowser.tsx` 第 65 行禁用上传按钮：
+**修复建议**: 在 `{repo}\web\src\SourceBrowser.tsx` 第 65 行禁用上传按钮：
 
 ```jsx
 <button
@@ -501,7 +501,7 @@ if err != nil {
 
 当前 FFmpeg 命令未加 `-vn`，ffmpeg 仍会解码视频流（但不输出）。对于波形提取这种纯音频操作，添加 `-vn` 可显著减少 CPU 使用和内存开销。
 
-**修复**: 在 `e:\Qin\ai\new_docket_cut\internal\media\waveform.go` 第 29-34 行添加 `"-vn"`：
+**修复**: 在 `{repo}\internal\media\waveform.go` 第 29-34 行添加 `"-vn"`：
 
 ```go
 cmd := exec.CommandContext(ctx, ffmpegBin,

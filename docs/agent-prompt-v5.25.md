@@ -1,6 +1,6 @@
 # Agent 任务：new_docket_cut v5.25 — v5.24 5 维度审核 28 项 P2 defer 收尾 + code-review-bugfix 工作流 + 真机测试
 
-工作区：`E:\Qin\ai\new_docket_cut`
+工作区：`{repo}`
 语言：中文注释 / 中文用户文案 / 中文 commit message
 **agent-workflow**：`codex-engineering-workflows` → **`code-review-bugfix`** 6 阶段（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）
 Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `composer-2.5-fast`。
@@ -11,9 +11,9 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `compose
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
-3. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
+3. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`
 4. Superpowers `verification-before-completion`
 5. 方法论清单：`docs/superpowers/audit-checklist.md`（5 维度 checklist + P0 分级策略）
 6. 基线：`AGENTS.md` V117 / `CHANGELOG.md` `[v5.24]` / v5.24 五份分维度对抗审核报告：

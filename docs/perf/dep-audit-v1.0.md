@@ -119,7 +119,7 @@
 
 ```bash
 # Go 依赖
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go mod tidy
 go list -m -u all | Select-String -Pattern "\[.*\]"
 

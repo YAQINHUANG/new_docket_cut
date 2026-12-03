@@ -23,7 +23,7 @@
 
 ### NEW-1 — 路线图 README.md V53 编号冲突
 
-- **位置**：[docs/superpowers/plans/README.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/plans/README.md)
+- **位置**：[docs/superpowers/plans/README.md]({repo}/docs/superpowers/plans/README.md)
 - **问题**：V42-V53 编号在文件内被重复使用两次：
   - 行 8-19：v5.14-v5.21 段（最新路线图）
   - 行 61-72：v4.5-v5.6 段（历史路线图）
@@ -38,28 +38,28 @@
 
 ### NEW-2 — CHANGELOG `[v5.21]` 段未标注 SEC-21-1/2 修复
 
-- **位置**：[CHANGELOG.md](file:///e:/Qin/ai/new_docket_cut/CHANGELOG.md) `[v5.21]` 段
+- **位置**：[CHANGELOG.md]({repo}/CHANGELOG.md) `[v5.21]` 段
 - **问题**：v5.21 对抗审核发现的 SEC-21-1/2 已就地修复，但 CHANGELOG 在 v5.21 段未追加修复说明。
 - **评估**：SEC-21-1/2 是 v5.21 审核发现的 v5.21 引入问题就地修复，可视为 v5.21 范围内变更的一部分。
 - **建议**：v5.22 起首条追加「v5.21 对抗审核就地修复」段落，或保持现状（修复在 v5.21 范围内）。
 
 ### NEW-3 — AGENTS V112 / CLAUDE V112 未提及 PERF-1 maxIterations
 
-- **位置**：[AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) V112 / [CLAUDE.md](file:///e:/Qin/ai/new_docket_cut/CLAUDE.md) V112
+- **位置**：[AGENTS.md]({repo}/AGENTS.md) V112 / [CLAUDE.md]({repo}/CLAUDE.md) V112
 - **问题**：V112 条目描述了 CORR-8 / SEC-4 / PERF-3 / SEC-6 / PERF-4 / PERF-7，但未提及 PERF-1（maxIterations=100 上限）和 SEC-21-1/2（panic 路径修复）。
 - **评估**：PERF-1 和 SEC-21-1/2 是对抗审核后新增的修复，V112 在审核前定稿。
 - **建议**：v5.22 V113 条目追加 PERF-1 / SEC-21-1 / SEC-21-2 描述。
 
 ### NEW-4 — 需求文档 L-06 注脚未提及 PERF-4 轻量端点
 
-- **位置**：[docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md) L-06 行
+- **位置**：[docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md]({repo}/docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md) L-06 行
 - **问题**：DRIFT-11 修订时补注了「v5.21 新增轻量 status 端点 + ai_plans 表定期清理」，但未具体说明 PERF-4 端点路径 `/api/projects/:id/ai-plans/:pid/status`。
 - **评估**：需求文档为高层描述，具体 API 路径属于实现细节，spec/plan 已详细记录。
 - **建议**：保持现状。
 
 ### NEW-5 — sw.js 与 pwa.test.ts 对齐 ✅
 
-- **位置**：[web/public/sw.js](file:///e:/Qin/ai/new_docket_cut/web/public/sw.js) + [web/src/pwa.test.ts](file:///e:/Qin/ai/new_docket_cut/web/src/pwa.test.ts)
+- **位置**：[web/public/sw.js]({repo}/web/public/sw.js) + [web/src/pwa.test.ts]({repo}/web/src/pwa.test.ts)
 - **验证**：
   - `sw.js` `CACHE_NAME = 'v5.21-pwa-20260721'` ✅
   - `pwa.test.ts` `allowedPrefixes` 数组包含 `'v5.21-pwa-'` ✅

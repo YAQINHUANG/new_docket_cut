@@ -31,7 +31,7 @@ Go、前端、静态检查、受控 Docker 导出与定向 race 均通过。F1�
 | 候选分支 HEAD / upstream | `codex/issue-undo-noop-transform-history-v1`；`c0d3f8b5f5d6e3bdd2f998010f32e354da42ed29`；Tree `e2174c0ed47dcde4fe8aa68ae02dfee101d915f2`。候选领先 main 9 个既有提交。 | 仅表示已提交代码；本轮实现未提交。 |
 | 候选工作树 | 后端、前端源码和测试有未提交 WIP；本轮禁止暂存，不建立 Git Tree 候选身份。 | 本地 source manifest 覆盖 211 个文件，SHA-256 `6D669233EB5989D641AC7E1A6468AD754B07693FEEF6A6513342199E01FB95CD`；Astra 逐项核对与当前源码匹配。不得生成 `tested_source_tree_sha` 等正式候选字段。 |
 | 当前构建产物 | Docker 镜像 `sha256:e5324650f3f2ff3d227f40697d925f21d3d802d42dc2698584b553217c8ccec7`，构建时间 2026-10-11 10:25 CST。 | 容器内新编译 server SHA-256 `AFFF5577D3C10E9275E456E4936B7A4992EC2A30DBE3E5BB637ED54EEA5B7D20`；web 主 JS `index-DlLvvvlI.js` SHA-256 `01BE2B676742E0E6FE62961864E93ADB0B6FEDB239BCF1F3DC7A43AB9C1B6A35`。基础镜像 digest `53ff4614…` 仅提供 runtime layers，Docker build 将本轮编译的 server 和 dist 复制进镜像；不把基础层当作旧业务源码，也不形成 Git Tree 候选身份。 |
-| 主目录 | `E:/Qin/ai/new_docket_cut` 开始时 clean。 | 本轮文档与实现操作在 `D:/Dev/new_docket_cut-issue-undo-noop-v1`。 |
+| 主目录 | `{repo}` 开始时 clean。 | 本轮文档与实现操作在 `D:/Dev/new_docket_cut-issue-undo-noop-v1`。 |
 
 `.ai/delivery-20261011/` 中的 RED/GREEN 日志是候选工作树本地证据，不能作为代码候选提交或远端可见性证明。CodeGraph 主目录索引已同步（205 个文件、3676 个节点、10663 条边）；经用户授权，候选 init/sync/status 已完成并在工具配置隔离后复核：219 个文件、3922 个节点、12582 条边，12.35 MB，状态 `uptodate`。首次在候选目录执行 `pwsh -NoProfile -Command 'codegraph sync .'` 时进程退出码为 0，但工具输出 `[ERR] CodeGraph not initialized in D:\Dev\new_docket_cut-issue-undo-noop-v1`，status 仍未初始化，不能记作通过；用户授权后完成 init/sync/status 并复核成功。最终日志位于忽略的 `.ai/delivery-20261011/codegraph-{init,sync-final,status-final}.log`。
 

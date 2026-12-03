@@ -36,7 +36,7 @@
 ### P2-SEC-1：文档含开发环境内网地址与默认凭据（安全维度）
 
 - **位置**：`docs/perf/baseline-v1.9.md` + `docs/perf/realdevice-v1.9-plan.md` + `docs/perf/baseline-v1.0.md`
-- **问题**：文档含 Tailscale IP `100.126.76.54:8080`、局域网 IP `192.168.192.24:8080`、`baseline-v1.0.md` 脚本命令中的 `-username admin -password admin` 默认凭据。
+- **问题**：文档含 Tailscale IP `{tailscale-ip}:8080`、局域网 IP `{lan-ip}:8080`、`baseline-v1.0.md` 脚本命令中的 `-username admin -password admin` 默认凭据。
 - **可接受理由**：这些地址在 AGENTS.md/CLAUDE.md 中已作为"预期访问方式"公开声明（用户自用 NAS + Tailscale 从手机访问），属项目内部预期公开信息，非密钥泄露。若仓库未来开源需替换为占位符。
 - **处置**：登记为 v2.1 后续清理项（若开源）
 

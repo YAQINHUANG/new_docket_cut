@@ -15,7 +15,7 @@ const APP_URL = "http://localhost:8080";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SHOTS_DIR = join(__dirname, "..", "..", "docs", "test-results-browser-v536");
 const CHROMIUM_PATH =
-  "D:\\Users\\huang\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
+  "D:\\Users\\{user}\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
 
 mkdirSync(SHOTS_DIR, { recursive: true });
 

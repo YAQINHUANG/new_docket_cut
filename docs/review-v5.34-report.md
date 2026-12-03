@@ -60,7 +60,7 @@ v5.33.1 独立复核确认 0 P0 / 0 P1，并识别程序性问题：spec 验收�
 ### 3.1 测试环境
 
 - Docker 容器：`new_docket_cut-app-1` 运行中，端口 8080
-- 浏览器：Chromium（本地真实浏览器，`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
+- 浏览器：Chromium（本地真实浏览器，`D:\Users\{user}\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
 - 访问地址：`http://localhost:8080`
 - 测试账号：admin / admin
 - 测试脚本：`web/scripts/browser-smoke-v534.mjs`（Playwright）

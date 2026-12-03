@@ -5,7 +5,7 @@
 - **审核时间**：2026-07-22
 - **审核方法论**：`docs/superpowers/audit-checklist.md` §2 五维度并行对抗审核
 - **工作流**：`codex-engineering-workflows` → `code-review-bugfix` 6 阶段（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）
-- **工作流参考**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+- **工作流参考**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 ---
 

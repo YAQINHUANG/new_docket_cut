@@ -1,6 +1,6 @@
 param(
-    [string]$Serial = "192.168.192.159:5554",
-    [string]$BaseUrl = "http://192.168.192.24:8080",
+    [string]$Serial = "{lan-ip}:5554",
+    [string]$BaseUrl = "http://{lan-ip}:8080",
     [string]$HealthUrl = "http://127.0.0.1:8080",
     [int]$ServicePort = 8080
 )

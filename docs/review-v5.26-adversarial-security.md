@@ -95,7 +95,7 @@
 
 ### §4.1 TestPanicPathLogTruncation log.SetOutput 安全性审查 ✅ 实现安全
 
-- **位置**：[`internal/api/ai_plan_async_test.go:1048-1156`](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L1048-L1156)
+- **位置**：[`internal/api/ai_plan_async_test.go:1048-1156`]({repo}/internal/api/ai_plan_async_test.go#L1048-L1156)
 - **事实**：v5.26 新增 TC-1 测试，用 `log.SetOutput(&logBuf)` 捕获 panic 路径 `log.Printf` 输出，验证 `r` 参数被 `truncateForLog` 截断至 500 字符 + "...(truncated)" 后缀。
 
   ```go
@@ -144,7 +144,7 @@
 
 ### §4.2 TestShutdownCtxCheckAllFourPaths 行扫描审查 ✅ 实现安全（测试准确性观察）
 
-- **位置**：[`internal/api/ai_plan_shutdown_test.go:415-479`](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_shutdown_test.go#L415-L479)
+- **位置**：[`internal/api/ai_plan_shutdown_test.go:415-479`]({repo}/internal/api/ai_plan_shutdown_test.go#L415-L479)
 - **事实**：v5.26 P2-CORR-v5.25-1 将计数逻辑从 `strings.Count(funcBody, "s.shutdownCtx.Err()")` 改为行扫描 + 跳过注释行：
 
   ```go
@@ -180,7 +180,7 @@
 
 ### §4.3 verify_no_test_helpers_selftest.sh 安全性审查 ⚠️ 发现 2 项 P2 defer
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh)（全文件 89 行）
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh`]({repo}/scripts/verify_no_test_helpers_selftest.sh)（全文件 89 行）
 - **事实**：v5.26 三项改动——
   1. 步骤 2：`tail -n +2` → `sed '/^\/\/go:build test$/d'`（精确匹配整行删除）
   2. `cleanup()`：新增 `if ! cp ...; then echo ...; fi` 检测
@@ -321,7 +321,7 @@
 
 ### §4.4 EditorPage.test.tsx TC-5 文案断言审查 ✅ 实现安全
 
-- **位置**：[`web/src/EditorPage.test.tsx:668-699`](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L668-L699)
+- **位置**：[`web/src/EditorPage.test.tsx:668-699`]({repo}/web/src/EditorPage.test.tsx#L668-L699)
 - **事实**：v5.26 新增 TC-5 测试，验证 AI 计划生成失败时 `setLastError` 文案显式含「失败」+「重试」两个关键词。
 
   ```tsx
@@ -413,7 +413,7 @@
 
 #### P2-V26-SEC-1 — cleanup() cp 失败后仍删除备份（v5.26 修复引入回归）
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:35-40`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh#L35-L40)
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:35-40`]({repo}/scripts/verify_no_test_helpers_selftest.sh#L35-L40)
 - **事实**：v5.26 在 cleanup() 中新增 `if ! cp "$BACKUP_FILE" "$HELPERS_FILE"; then echo "..."; fi` 检测 cp 失败。但 `rm -f "$BACKUP_FILE"` 在 if 块之后，**无论 cp 成功或失败都会执行**。
 - **与 v5.25 行为对比**：
   - v5.25：cp 失败 → `set -e` 触发 → cleanup 退出 → `rm -f` **未执行** → 备份意外保留（可手动恢复）
@@ -435,7 +435,7 @@
 
 #### P2-V26-SEC-2 — 步骤 1 备份失败时 cleanup 可能用空备份覆盖原始文件（v5.25 既有问题）
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:48`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh#L48)
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:48`]({repo}/scripts/verify_no_test_helpers_selftest.sh#L48)
 - **事实**：步骤 1 `cp "$HELPERS_FILE" "$BACKUP_FILE" || { echo "..."; cleanup; exit 1; }` 中，若 cp 备份失败，BACKUP_FILE 是 mktemp 创建的空文件。cleanup 调用 `cp "$BACKUP_FILE" "$HELPERS_FILE"` 会将空文件覆盖原始 `store_test_helpers.go`。
 - **与 v5.25 对比**：v5.25 步骤 1 无 `||` 错误处理，但 `set -e` 触发退出后 trap cleanup 同样会执行——**v5.25 已存在此问题**，v5.26 显式化了错误处理路径但未修复底层问题。
 - **影响**：极低。需 cp 备份失败（磁盘满 / 文件不存在 / 权限问题）；git 可恢复。

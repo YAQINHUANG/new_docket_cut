@@ -132,7 +132,7 @@
 ## 已知遗留
 
 - **P2 低危（4 项）**：属打磨项，不阻塞合入，下阶段处理
-- **手机浏览器真机测试**：需用户通过 Tailscale 访问 `http://100.126.76.54:8080` 进行触摸交互 + 性能感知 + 弱网模拟（电脑端用 Chrome DevTools Network Custom throttling）
+- **手机浏览器真机测试**：需用户通过 Tailscale 访问 `http://{tailscale-ip}:8080` 进行触摸交互 + 性能感知 + 弱网模拟（电脑端用 Chrome DevTools Network Custom throttling）
 
 ## 下一阶段建议
 

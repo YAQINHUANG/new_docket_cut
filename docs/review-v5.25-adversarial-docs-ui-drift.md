@@ -85,7 +85,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.1 P2-DOC-1 注释行号引用修正 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_shutdown_test.go:282`
+- **代码位置**：`{repo}\internal\api\ai_plan_shutdown_test.go:282`
 - **实施内容**：行 282 注释续行 `api.go:6029-6034` → `api.go:6042-6058`
 - **实际验证**：
   - `ai_plan_shutdown_test.go:282` 当前注释：`// 验证 marshal 失败路径（api.go:6042-6058）在 shutdownCtx 未取消时正确写入 status='failed'。`
@@ -107,7 +107,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.2 P2-DOC-2 注释行号引用修正 — ✅ 通过（实施比任务描述更准确）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_shutdown_test.go:378`
+- **代码位置**：`{repo}\internal\api\ai_plan_shutdown_test.go:378`
 - **任务描述预期**：`api.go:6031` → `api.go:6045`
 - **实际实施**：`api.go:6031` → `api.go:6053`
 - **实际验证**：
@@ -128,7 +128,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.3 P2-DOC-3 vitest-singlefork-benchmark.md §2.3 补注 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\vitest-singlefork-benchmark.md:42-51`
+- **代码位置**：`{repo}\docs\perf\vitest-singlefork-benchmark.md:42-51`
 - **实施内容**：§2.3 时间分解表追加「分项合计」+「未归类」两行
 - **实际验证**：
   - 行 49：`| **分项合计** | **101.41s** | **93.8%** | 上述 5 项之和 |`
@@ -147,7 +147,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.4 P2-DOC-4 abortcontroller-cpu-benchmark.md §3.4 修正 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md:112`
+- **代码位置**：`{repo}\docs\perf\abortcontroller-cpu-benchmark.md:112`
 - **实施内容**：§3.4「最坏 2s」→「最坏 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）」
 - **实际验证**：
   - 行 112 当前内容：`- **定性结论明确**：v5.21 AbortController 在 unmount 后立即清理，v5.20 setTimeout 最坏 ~2.2s（2000ms setTimeout + 50-200ms fetch 回调）后才清理（v5.25 P2-DOC-4 / 既有基线-1 修正：原「最坏 2s」与 §2.1/§4.1 的 ~2.2s 口径不一致）`
@@ -167,8 +167,8 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 ### §4.5 P2-DOC-5 AGENTS.md + CLAUDE.md V117 补注 — ✅ 通过
 
 - **代码位置**：
-  - `e:\Qin\ai\new_docket_cut\AGENTS.md:96`（V117 条目末尾）
-  - `e:\Qin\ai\new_docket_cut\CLAUDE.md:112`（V117 条目末尾）
+  - `{repo}\AGENTS.md:96`（V117 条目末尾）
+  - `{repo}\CLAUDE.md:112`（V117 条目末尾）
 - **实施内容**：V117 条目末尾追加「**v5.25 P2-DOC-5 补注**：v5.24 对抗审核就地修复 P2-SEC-1（panic 路径日志截断）/ P2-CORR-2（marshal 失败路径 shutdownCtx 检查）经 5 维度审核确认无回归（0 P0 / 0 P1），相关测试 TestPanicPathLastErrorTruncationBranch / TestMarshalFailureWritesFailedStatus 全绿。」
 - **实际验证**：
   - AGENTS.md:96 V117 条目末尾：`**v5.25 P2-DOC-5 补注**：v5.24 对抗审核就地修复 P2-SEC-1（panic 路径日志截断）/ P2-CORR-2（marshal 失败路径 shutdownCtx 检查）经 5 维度审核确认无回归（0 P0 / 0 P1），相关测试 TestPanicPathLastErrorTruncationBranch / TestMarshalFailureWritesFailedStatus 全绿。` ✅
@@ -192,7 +192,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.6 P2-DOC-6 CHANGELOG.md [v5.24] 段补注 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\CHANGELOG.md:62`
+- **代码位置**：`{repo}\CHANGELOG.md:62`
 - **实施内容**：[v5.24] 段末尾追加「**v5.25 P2-DOC-6 补注**：v5.24 对抗审核就地修复 P2-SEC-1（panic 路径日志截断）/ P2-CORR-2（marshal 失败路径 shutdownCtx 检查）经 5 维度审核确认无回归（0 P0 / 0 P1），相关测试 TestPanicPathLastErrorTruncationBranch / TestMarshalFailureWritesFailedStatus 全绿。」
 - **实际验证**：
   - 行 62 当前内容：`**v5.25 P2-DOC-6 补注**：v5.24 对抗审核就地修复 P2-SEC-1（panic 路径日志截断）/ P2-CORR-2（marshal 失败路径 shutdownCtx 检查）经 5 维度审核确认无回归（0 P0 / 0 P1），相关测试 TestPanicPathLastErrorTruncationBranch / TestMarshalFailureWritesFailedStatus 全绿。`
@@ -212,7 +212,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.7 P2-DOC-7 specs L-06 注脚补注 — ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\superpowers\specs\2026-06-01-mobile-video-editor-requirements.md:272`
+- **代码位置**：`{repo}\docs\superpowers\specs\2026-06-01-mobile-video-editor-requirements.md:272`
 - **实施内容**：L-06 行描述末尾补注「v5.24 新增 test:stress 脚本（vitest --repeat 10）+ verify_no_test_helpers_in_prod.sh 生产二进制验证」
 - **实际验证**：
   - 行 272 L-06 行当前内容：`| L-06 | AI 操作前策略计划 | 导入后生成 JSON 计划，时间线彩色标记，用户确认后才应用。v5.20 起改为异步任务化：POST 立即返回 202+generating，前端轮询至 pending/failed，失败可重试；v5.21 新增轻量 status 端点 + ai_plans 表定期清理；v5.24 新增 test:stress 脚本（vitest --repeat 10）+ verify_no_test_helpers_in_prod.sh 生产二进制验证 | ✅ 已实现（V20） |`
@@ -227,7 +227,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 marshal merr 截断 
 
 ### §4.8 既有基线-1（与 P2-DOC-4 合并）— ✅ 通过
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md:112`
+- **代码位置**：`{repo}\docs\perf\abortcontroller-cpu-benchmark.md:112`
 - **合并状态**：既有基线-1 与 P2-DOC-4 合并修复，§3.4「最坏 2s」→「最坏 ~2.2s」一并修订。
 - **验证**：详见 §4.4。
 - **其他基线问题扫描**：
@@ -266,7 +266,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 / P2-LOG-1 / PERF-P2
 
 #### §4.10.2 P2-DOC-NEW-1（P2）— ai_plan_async_test.go:351 行号 + 代码片段双重过时
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go:351`
+- **代码位置**：`{repo}\internal\api\ai_plan_async_test.go:351`
 - **事实**：
   - 行 351 当前注释：`// 截断逻辑在 api.go:5985-5986: if len(panicMsg) > 500（严格大于）。`
   - 实际 `api.go` 行 5985-5986：
@@ -288,7 +288,7 @@ v5.25 同时实施了其他维度的就地修复（P2-SEC-3 / P2-LOG-1 / PERF-P2
 
 #### §4.10.3 P2-DOC-NEW-2（P2）— ai_plan_async_test.go:601 行号过时
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go:601`
+- **代码位置**：`{repo}\internal\api\ai_plan_async_test.go:601`
 - **事实**：
   - 行 601 当前注释：`// 验证 runAIPlanGeneration (api.go:5974-5980) 的 marshal 失败分支：`
   - 实际 `api.go` 行 5974-5980：
@@ -441,6 +441,6 @@ v5.25 文档/UI 一致性维度本轮 7 项 P2-DOC + 1 既有基线 全部就地
 
 **审核时间**：2026-07-22
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.25-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.25-adversarial-docs-ui-drift.md`
 
 **问题计数**：**0 P0 / 0 P1 / 2 P2 新发现**（P2-DOC-NEW-1 / P2-DOC-NEW-2 跨切片行号引用漂移）+ 7 项 P2-DOC + 1 既有基线 全部就地修复通过 + 6 项阶段 10 待同步（不阻塞 tag）

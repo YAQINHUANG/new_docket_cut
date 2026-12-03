@@ -6,9 +6,9 @@
 
 - V92 (2026-08-06): Go 全量短测、vet、staticcheck、前端 Vitest `43/897`、tsc 和 build 均 exit `0`；尝试启动 `com.docker.service` 时因当前权限无法打开服务，Docker CLI/本机 `8080` 运行时阻断仍在。未停止或删除容器/数据，外部项目服务、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 继续 BLOCKED。
 
-- V91 (2026-08-06): 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
+- V91 (2026-08-06): 当前源码在 `{lan-ip}:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 `126/150/153ms`、P-08 `712ms`、清理 10/10 全 True，APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。飞牛 `443/445/5666/5667` 可达但项目常见端口无响应；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，运行环境阻断仍未处理。
 
-- V90 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。SMB acceptance contract、Android bootstrap 安全门禁和 native media contract 均 exit `0`；未执行远端写入。异地组网已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
+- V90 (2026-08-05): 只读复核飞牛 ZeroTier 地址 `{lan-ip}`：`443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。SMB acceptance contract、Android bootstrap 安全门禁和 native media contract 均 exit `0`；未执行远端写入。异地组网已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍 BLOCKED。
 
 - V89 (2026-08-05): 对抗性审核收口 P2-V539-SEC-3：新增 `sanitizeClientError`，导出历史/状态和 AI 完整/轻量/列表/拒绝响应均不再暴露 Windows/UNC/POSIX 路径或 HTTP/SMB/WebSocket 内部 URL；服务端日志继续保留原始错误。新增路径/URL、导出状态和 AI 状态回归测试，Go 全量短测、vet、staticcheck 均 exit `0`；同步 v5.16 设计说明。异地组网和 redroid→飞牛 ZeroTier 路径已确认，真实 CA、飞牛项目 API、授权 NAS、实体设备、弱网、真机性能和 release keystore 仍 BLOCKED。
 
@@ -16,11 +16,11 @@
 
 - V87 (2026-08-05): 按 RED→GREEN 补齐 Android 生产 CA bootstrap 契约：新增成对参数、host-scoped 主配置、有效 X.509 PEM/私钥/主机校验、遗留 CA fail-closed 和 `NOT_PROVIDED` 状态；新增临时仓库 Pester 8 项测试并全部通过，真实工作区 `-SkipSync` 安全门禁与 Android debug 构建均通过。当前未提供真实 CA，可信生产 HTTPS、飞牛项目 API 部署、授权 NAS、实体设备和 release 签名仍为外部 BLOCKED。
 
-- V86 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `192.168.192.159` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节且 SHA-256 相同；容器到 Tailscale 地址仍超时，但不构成异地组网阻断。两条地址的 `8080` 均未监听，当前真正阻断是飞牛上项目应用服务未在预期端口提供，仍需授权部署/确认实际服务端口。
+- V86 (2026-08-05): 通过 redroid 的 ZeroTier/宿主地址 `{lan-ip}` 复核 fnOS：容器到 `80/443/445/5666/5667` 均可达，`https://{lan-ip}:5667/` 与 Tailscale `{tailscale-ip}:5667` 页面正文均为 4598 字节且 SHA-256 相同；容器到 Tailscale 地址仍超时，但不构成异地组网阻断。两条地址的 `8080` 均未监听，当前真正阻断是飞牛上项目应用服务未在预期端口提供，仍需授权部署/确认实际服务端口。
 
-- V85 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/追加片段/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、ffprobe=`h264 / 854×480 / 30fps / 2s`、清理 10/10 全 True。补充确认 redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时；异地组网已建立，redroid→fnOS 端到端转发或实际服务地址仍未确认。
+- V85 (2026-08-05): 在提交 `2034afb` 后重跑 5554 原生 HTTPS 受控链路，exit `0`；APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，登录/项目/Photo Picker/上传 `202`/导入 `ready`/素材 UI/追加片段/导出通过，P-03 `203/286/323ms`（p95 仍 `<300ms`）、P-08 `1350ms`、ffprobe=`h264 / 854×480 / 30fps / 2s`、清理 10/10 全 True。补充确认 redroid `eth0` 表经 `172.27.0.1` 有默认路由，但到 fnOS Tailscale `{tailscale-ip}` 的 `443/445/5667` 仍超时；异地组网已建立，redroid→fnOS 端到端转发或实际服务地址仍未确认。
 
-- V84 (2026-08-05): 只读确认 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认 fnOS 管理端点身份线索，不等于授权 NAS 或可信 HTTPS；未读取管理数据，SMB 凭据/CA/实体设备仍为外部 BLOCKED。
+- V84 (2026-08-05): 只读确认 `{tailscale-ip}:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 证书 subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。仅确认 fnOS 管理端点身份线索，不等于授权 NAS 或可信 HTTPS；未读取管理数据，SMB 凭据/CA/实体设备仍为外部 BLOCKED。
 
 - V80 (2026-08-05): 当前工作区 debug APK 在 5554 redroid 原生 HTTPS 回归 exit `0`：登录、相册上传、导入 `ready`、素材 UI、追加片段和导出通过；P-03 `133/157/166ms`、P-08 `705ms`、清理 10/10 全 True。`assembleRelease` exit `0` 但仅生成 unsigned APK，`apksigner` exit `1`；本机 E 盘剩余约 `10.32%`，P-06 低空间提示符合设计，禁止自动删除。发布 keystore、实体设备、可信 HTTPS、NAS/弱网和真机性能仍为外部 BLOCKED。
 
@@ -180,7 +180,7 @@ v5.39 为产品阻断项集中清理版本，由独立开发 Agent 接管前任 
 
 `web/scripts/browser-smoke-v539.mjs`（493 行）使用 Playwright + 本地 Chromium 真机浏览器（非 jsdom 模拟）：
 
-- 可执行路径：`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`
+- 可执行路径：`D:\Users\{user}\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`
 - 浏览器版本：149.0.7827.55
 - 模式：headless
 - 启动参数：`--no-sandbox --disable-setuid-sandbox --disable-gpu`
@@ -354,7 +354,7 @@ BLOCKED: PWA 首次安装 + v5.36 → v5.39 升级 + 离线回退 + 恢复联网
 
 ```text
 BLOCKED（实体设备门禁）: 当前 debug APK 已在 redroid Android 13 容器安装并启动，WebView 页面可见；未完成实体 Android 的登录/播放/编辑/导出/离线恢复
-替代证据: `scripts/redroid-smoke-v539.ps1` 以 `192.168.192.159:5554` 连接 redroid，访问主机 `192.168.192.24:8080`；不能替代实体 Android，也未关闭原生 APK 的完整后端 E2E 门禁
+替代证据: `scripts/redroid-smoke-v539.ps1` 以 `{lan-ip}:5554` 连接 redroid，访问主机 `{lan-ip}:8080`；不能替代实体 Android，也未关闭原生 APK 的完整后端 E2E 门禁
 缺失资源: 实体 Android 设备；当前主机服务仅提供 HTTP，而原生 App 的 API 地址设置要求 HTTPS
 恢复条件: 连接实体 Android，提供授权 HTTPS 后端或受信任 HTTPS 测试环境，并执行导入/编辑/素材/导出/错误脱敏/离线恢复全链路
 ```
@@ -535,7 +535,7 @@ D:\Dev\npm-global\codegraph.cmd sync
 go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -count=1 -timeout 120s
 ```
 
-退出码 `1`。实际响应包含 `export probe failed: export: probe failed for proxy C:\Users\huang\AppData\Local\Temp\...\proxy.mp4: probe failed`，同时暴露绝对路径且不是通用错误消息。
+退出码 `1`。实际响应包含 `export probe failed: export: probe failed for proxy C:\Users\{user}\AppData\Local\Temp\...\proxy.mp4: probe failed`，同时暴露绝对路径且不是通用错误消息。
 
 **根因确认**：`internal/api/api.go:1390` 直接拼接 `werr.Error()`；`werr` 来自探测 goroutine 的包装错误，包含 proxy 路径。该结论由失败回归断言和源码追踪共同确认，不是猜测。
 
@@ -626,7 +626,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 | Android 主机资源同步 | `web\node_modules\.bin\cap.cmd copy android`（仓库根目录）→ `0` | 当前 dist 已复制到 Android assets。错误工作目录 `cd web` 下同名命令退出 `1`（platform not added），已纠正为仓库根目录命令。 |
 | Android 构建环境诊断 | 默认 Java 8 执行 Gradle → `1`（AGP 要求 JVM ≥11）；JDK 21 但未设置 SDK → `1`（SDK location not found） | 失败均为本机环境配置，不是 APK 代码结论。 |
 | Android 主机构建 | `$env:JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:Path="$env:JAVA_HOME\bin;$env:Path"; $env:ANDROID_HOME='D:\Dev\Android\sdk'; $env:ANDROID_SDK_ROOT='D:\Dev\Android\sdk'; android\gradlew.bat assembleDebug --no-daemon --rerun-tasks` → `0` | APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。 |
-| Android 目标只读检查 | `adb devices -l` → `0`；`adb -s 192.168.192.159:5556 shell pm path com.newdocketcut.app` → `1` | 目标为 `redroid13_x86_64` / Android 13 / x86_64，包未安装；未执行 `adb install`。 |
+| Android 目标只读检查 | `adb devices -l` → `0`；`adb -s {lan-ip}:5556 shell pm path com.newdocketcut.app` → `1` | 目标为 `redroid13_x86_64` / Android 13 / x86_64，包未安装；未执行 `adb install`。 |
 | P-04 替代基准 | `cd web && npx.cmd tsx perf/bench-render.ts` → 实际进程退出码 `2` | `PASS-MOCK-INSUFFICIENT`，mock p95 `0.00ms` 仅为 JS 分发下界，不是实体设备渲染 PASS。 |
 
 ### 18.2 五项外部门禁矩阵
@@ -659,17 +659,17 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 
 | 检查 | 原始命令与退出码 | 实际结果 |
 |------|------------------|----------|
-| 主机可达性 | `Test-Connection 192.168.192.159 -Count 2` → `0` | ICMP 两次均为 `True`。 |
-| ADB TCP 端口 | 3 秒 TCP 探测 `192.168.192.159:5554` → `0` | `tcp_open=False`；端口未建立连接。 |
-| ADB 连接 | `adb connect 192.168.192.159:5554` → 工具进程 `0` | ADB 文本明确为 `cannot connect ... 由于目标计算机积极拒绝，无法连接。 (10061)`；该 ADB 版本在失败时仍返回 0，不能据此判定连接成功。 |
+| 主机可达性 | `Test-Connection {lan-ip} -Count 2` → `0` | ICMP 两次均为 `True`。 |
+| ADB TCP 端口 | 3 秒 TCP 探测 `{lan-ip}:5554` → `0` | `tcp_open=False`；端口未建立连接。 |
+| ADB 连接 | `adb connect {lan-ip}:5554` → 工具进程 `0` | ADB 文本明确为 `cannot connect ... 由于目标计算机积极拒绝，无法连接。 (10061)`；该 ADB 版本在失败时仍返回 0，不能据此判定连接成功。 |
 | ADB 设备列表 | `adb devices -l` → `0` | 仅有表头，无任何设备。 |
-| 设备查询 | `adb -s 192.168.192.159:5554 shell getprop ...` → `1` | `device ... not found`；未取得型号、Android 版本、API、ABI、分辨率或路由。 |
+| 设备查询 | `adb -s {lan-ip}:5554 shell getprop ...` → `1` | `device ... not found`；未取得型号、Android 版本、API、ABI、分辨率或路由。 |
 | 浏览器与 WebView 查询 | `pm list packages` / `dumpsys webviewupdate` | 未执行成功；端点不可达，不能确认 Firefox、X 浏览器或 WebView 版本。 |
 
 ### 19.2 系统化调试记录
 
-- 触发条件：将用户提供的 `192.168.192.159:5554` 作为 Android/redroid ADB 目标连接。
-- 最小复现：执行 `adb connect 192.168.192.159:5554`，随后执行 `adb devices -l`；重复连接仍得到 Windows socket 错误 10061，设备列表为空。
+- 触发条件：将用户提供的 `{lan-ip}:5554` 作为 Android/redroid ADB 目标连接。
+- 最小复现：执行 `adb connect {lan-ip}:5554`，随后执行 `adb devices -l`；重复连接仍得到 Windows socket 错误 10061，设备列表为空。
 - 根因结论：已确认是目标 TCP 5554 端口当前拒绝连接；尚不能进一步确认 redroid 服务未启动、端口映射变更或防火墙拦截，以上均属于未验证假设，不作为产品缺陷。
 - 修复：无产品代码修复；这是外部测试资源可达性阻断。
 - 验证：未执行 `adb install`，未改变目标设备状态，也未宣称 APK/WebView/浏览器通过。
@@ -677,7 +677,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 ### 19.3 外部矩阵增量与下一步
 
 - B Android APK/WebView 端到端：仍为 **BLOCKED**。新增目标可达前不能安装当前 APK（SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`），不能确认 WebView、Firefox、X 浏览器或导入/剪辑/素材/导出/错误脱敏链路。
-- P0/P1/P2：本轮新增内部缺陷 `0/0/0`；`192.168.192.159:5554` 属于外部条件阻断，不降级为 P2 产品缺陷。
+- P0/P1/P2：本轮新增内部缺陷 `0/0/0`；`{lan-ip}:5554` 属于外部条件阻断，不降级为 P2 产品缺陷。
 - 解除条件：启动并暴露该 redroid 的 ADB TCP 5554，使 `adb connect` 输出 connected 且 `adb devices -l` 显示 `device`；随后才能执行 APK 安装、启动、UI/日志与浏览器替代检查。即使完成，redroid 仍只能作为 Android 容器替代证据，不能替代实体 Android 或鸿蒙设备门禁。
 - 本轮未执行 Git 写操作；`docs/agent-workflow/` 未修改。
 
@@ -685,16 +685,16 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 
 ### 20.1 范围、环境与原始证据
 
-本轮使用用户提供的 redroid `192.168.192.159:5554`，redroid 访问本机地址为 `192.168.192.24`。测试服务由 `scripts/redroid-smoke-v539.ps1` 在当前工作区临时启动，服务健康检查通过后自动停止；没有假设本机已有服务，也没有使用旧 dist 资产或固定 sleep 作为页面完成条件。密码只通过运行时环境变量传入，没有写入脚本、日志或文档。
+本轮使用用户提供的 redroid `{lan-ip}:5554`，redroid 访问本机地址为 `{lan-ip}`。测试服务由 `scripts/redroid-smoke-v539.ps1` 在当前工作区临时启动，服务健康检查通过后自动停止；没有假设本机已有服务，也没有使用旧 dist 资产或固定 sleep 作为页面完成条件。密码只通过运行时环境变量传入，没有写入脚本、日志或文档。
 
 | 检查 | 原始命令与退出码 | 实际结果 |
 |------|------------------|----------|
-| ADB 连接 | `adb connect 192.168.192.159:5554` → `0` | 输出 `connected`；`adb devices -l` 显示 `device`、型号 `redroid13_x86_64`、产品 `redroid_x86_64`。 |
+| ADB 连接 | `adb connect {lan-ip}:5554` → `0` | 输出 `connected`；`adb devices -l` 显示 `device`、型号 `redroid13_x86_64`、产品 `redroid_x86_64`。 |
 | 设备只读信息 | `adb shell getprop` / `wm size` / `ip route` → `0` | Android 13 / API 33 / x86_64 / `720x1350`；WebView 为 `com.android.webview 125.0.6422.113`。 |
 | 浏览器只读信息 | `pm list packages` / `dumpsys package` → `0` | Firefox `153.0`；X Browser Pro `5.5.3`，均可解析 VIEW Activity。 |
 | 主机服务 | `go run ./cmd/server` + `GET http://127.0.0.1:8080/health` → `0` | 健康检查第 2 次轮询通过；监听 `:8080`。 |
-| redroid 到主机网络 | `adb shell toybox nc -w 3 192.168.192.24 8080` → `0` | TCP 通路成立；浏览器随后访问 `http://192.168.192.24:8080`。 |
-| APK 安装 | `adb -s 192.168.192.159:5554 install -r android/app/build/outputs/apk/debug/app-debug.apk` → `0` | 输出 `Success`；APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。 |
+| redroid 到主机网络 | `adb shell toybox nc -w 3 {lan-ip} 8080` → `0` | TCP 通路成立；浏览器随后访问 `http://{lan-ip}:8080`。 |
+| APK 安装 | `adb -s {lan-ip}:5554 install -r android/app/build/outputs/apk/debug/app-debug.apk` → `0` | 输出 `Success`；APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。 |
 | 原生 WebView 启动 | `adb shell am start -W -n com.newdocketcut.app/.MainActivity` → `0` | Activity 状态 `ok`；UIAutomator 看到 `com.newdocketcut.app` 的 `android.webkit.WebView` 和“手机视频编辑器”。 |
 | Firefox PWA | 受控脚本启动/VIEW 导航 → `0` | 地址栏、导航和当前 PWA 页面文本均可见。 |
 | X Browser PWA + 登录 | 受控脚本启动/VIEW 导航/运行时凭据登录 → `0` | 地址栏、导航、PWA 页面和登录后“项目”页均可见；脚本最终退出码 `0`。ADB 输入属于自动化替代证据，不等同人工触摸/键盘验收。 |
@@ -728,7 +728,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 
 本轮以当前 HEAD `724ed3738bd60964ff4ca48af78eca0f41e2c120` 为基线，并重新读取根目录 `AGENTS.md`、`CLAUDE.md`、本报告、`CHANGELOG.md`、需求 V14、路线图 V6、`.trae` 当前 spec、代码、测试、UI 与 `scripts/redroid-smoke-v539.ps1`。`.trae` 的四 Tab 内容继续视为历史原型；需求 V14、路线图 V6、`EditorPage.tsx` 的当前权威入口均为六个 Tab：`cut`、`move`、`props`、`ai`、`src`、`export`。
 
-本轮区分了三类证据：内部 Go/前端/脚本/文档静态与测试证据；redroid `192.168.192.159:5554` 的 Android 容器替代证据；实体 Android/iOS/鸿蒙、真实 NAS、真实素材、真实账号和 HTTPS 环境的外部门禁。历史 V8 报告、前任 Agent 声明和旧日志不作为本轮新鲜 PASS。浏览器验收仅使用 `web/scripts/browser-smoke-v539.mjs`；该脚本自建临时服务、临时数据目录、动态端口，构建并校验当前 `web/dist` 资产，使用条件等待，不假设 localhost 已有服务，也不以固定 sleep 判断页面完成。
+本轮区分了三类证据：内部 Go/前端/脚本/文档静态与测试证据；redroid `{lan-ip}:5554` 的 Android 容器替代证据；实体 Android/iOS/鸿蒙、真实 NAS、真实素材、真实账号和 HTTPS 环境的外部门禁。历史 V8 报告、前任 Agent 声明和旧日志不作为本轮新鲜 PASS。浏览器验收仅使用 `web/scripts/browser-smoke-v539.mjs`；该脚本自建临时服务、临时数据目录、动态端口，构建并校验当前 `web/dist` 资产，使用条件等待，不假设 localhost 已有服务，也不以固定 sleep 判断页面完成。
 
 ### 21.2 P0/P1/P2 问题清单
 
@@ -744,7 +744,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 | P2-V539-SEC-3 | P2 | 未闭合 | AI 轻量状态和导出详情向已认证前端返回 `last_error` 技术原文；普通错误 UI 已脱敏，但详情契约仍可能暴露路径/内部信息。 |
 | P2-V539-DOC-1 | P2 | 未闭合 | 需求 V14 §13 已废弃 O-05，但需求验收表仍保留带删除线的历史 O-05 行，存在当前表格与权威章节并存的文档漂移。 |
 | P2-V539-TEST-2 | P2 | 未闭合 | redroid 登录密码不写入脚本/日志，但配置登录时通过 `adb shell input text` 作为子进程参数传递，仍有本机进程可见性风险。 |
-| P2-V539-TEST-3 | P2 | 未闭合 | BaseUrl 参数与脚本内部固定的 127.0.0.1:8080 健康检查、192.168.192.24:8080 TCP 探测不一致，自定义主机/端口可能检查错误服务。 |
+| P2-V539-TEST-3 | P2 | 未闭合 | BaseUrl 参数与脚本内部固定的 127.0.0.1:8080 健康检查、{lan-ip}:8080 TCP 探测不一致，自定义主机/端口可能检查错误服务。 |
 | P2-V539-SEC-4 | P2 | 未闭合 | ExternalStorageDirs 非法项当前以 warning 保留，运行时再次按工作目录解析，配置硬化仍可改进。 |
 | P2-V539-TEST-4 | P2 | 未闭合 | topActivity 空值现在不会崩溃，但没有纳入失败聚合；ADB top activity 查询失败仍可能随脚本 exit 0。 |
 
@@ -793,7 +793,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 #### P1-V539-EXT-1：HTTPS、真实性能和实体设备外部边界
 
 - **文件/行号**：`cmd/server/main.go:123-126` 使用普通 `ListenAndServe`；`internal/config/config.go:109-115` 只对 `SameSite=None`/HTTPS 做告警，没有 TLS 监听配置；`web/perf/bench-render.ts:6-8` 明确 mock/headless 不是真实性能测量。
-- **触发与实际输入**：原生 App API 设置要求 HTTPS，但当前 redroid 替代脚本和主机服务使用 `http://192.168.192.24:8080`；P-03/P-04/P-08 没有实体设备、真实素材和原始数据。该状态已由实际 listener/脚本输出与静态代码共同确认，不是把 redroid 或 Chromium 当真机。
+- **触发与实际输入**：原生 App API 设置要求 HTTPS，但当前 redroid 替代脚本和主机服务使用 `http://{lan-ip}:8080`；P-03/P-04/P-08 没有实体设备、真实素材和原始数据。该状态已由实际 listener/脚本输出与静态代码共同确认，不是把 redroid 或 Chromium 当真机。
 - **根因**：HTTPS 需要受信任证书/反向代理或服务端 TLS 部署条件；性能门禁需要真实设备和素材，当前工作区没有这些外部资源。
 - **修复**：本轮不伪造配置、不改为假 HTTPS、不用 mock 替代；记录为 P1 外部阻断。后续需提供真实 HTTPS 端点、实体设备、设备/浏览器/编码器版本和 P-03/P-04/P-08 原始数据后再验收。
 - **验证**：A-E 矩阵中 B、D 仍 BLOCKED；`bench-render` 实际子进程退出码 `2` 且输出 `PASS-MOCK-INSUFFICIENT`。
@@ -803,7 +803,7 @@ go test -tags test ./internal/api -run '^TestExportProxyFallbackProbeFails$' -co
 - `P2-V539-SEC-3`：`internal/api/api.go:102,6134-6163` 和 `web/src/ExportPage.tsx:87,289,350,594` 保留并展示 `last_error` 技术原文；这是静态确认的输出契约，不是猜测。普通 `formatError` UI 脱敏已在既有基线验证；本轮未改变已认证用户“查看详情”契约，后续需定义路径/内部错误清洗后的详情格式并加 API/UI 回归。
 - `P2-V539-DOC-1`：需求表的 O-05 行仍存在于 V14 文档，但 §13 已标记删除；这是文档一致性问题，不影响当前运行时。后续需在正式需求修订中删除或明确“历史记录”分区，并追加该文档自身修订历史。
 - `P2-V539-TEST-2`：`scripts/redroid-smoke-v539.ps1:58-111` 的配置登录最终通过 ADB 输入密码；密码未硬编码、未打印、未写入工作区，但操作系统进程参数/ADB 调用链可能短暂可见。没有账号时本轮未尝试登录，未伪造登录结果；后续应采用不暴露命令参数的输入通道并增加受控验证。
-- `P2-V539-TEST-3`：`scripts/redroid-smoke-v539.ps1:175,191` 分别固定使用 `127.0.0.1:8080` 和 `192.168.192.24:8080`，没有从 `BaseUrl` 派生健康检查/ADB TCP 目标。默认参数下实际通过，自定义 BaseUrl 场景未验证；后续需明确服务监听端口和参数契约并补回归。
+- `P2-V539-TEST-3`：`scripts/redroid-smoke-v539.ps1:175,191` 分别固定使用 `127.0.0.1:8080` 和 `{lan-ip}:8080`，没有从 `BaseUrl` 派生健康检查/ADB TCP 目标。默认参数下实际通过，自定义 BaseUrl 场景未验证；后续需明确服务监听端口和参数契约并补回归。
 - `P2-V539-SEC-4`：`internal/config/config.go:264-326` 对非法外部目录条目主要记录 warning，运行时 helper 仍会按当前工作目录解析。当前存储转移已对空白白名单 fail-closed，但非法配置项的启动期拒绝策略仍可硬化；后续补配置边界测试。
 - `P2-V539-TEST-4`：`scripts/redroid-smoke-v539.ps1:221-223` 对 top activity 无匹配时输出空字符串并继续；这已修复崩溃，但没有把 top 查询失败纳入 `$failures`。后续在不把非关键诊断误判为 App 失败的前提下定义严格性并补契约。
 
@@ -833,7 +833,7 @@ API 多轮实际执行命令原文为：`go test -tags test ./internal/api -shor
 
 ### 21.4 redroid 替代证据
 
-当前目标 `192.168.192.159:5554`，访问主机 `192.168.192.24`，服务地址 `http://192.168.192.24:8080`。最新 PowerShell 7 脚本输出：健康检查第 2 次轮询通过，主机 TCP 探测 `0`，APK 安装 `0`，APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`，原生 Activity 启动 `0`，WebView UI 可见；WebView `com.android.webview 125.0.6422.113`；Firefox 与 X Browser 的启动、地址栏、导航、当前 PWA 页面文本均可见。设备是 redroid `redroid13_x86_64` / Android 13 / x86_64，非实体 Android。
+当前目标 `{lan-ip}:5554`，访问主机 `{lan-ip}`，服务地址 `http://{lan-ip}:8080`。最新 PowerShell 7 脚本输出：健康检查第 2 次轮询通过，主机 TCP 探测 `0`，APK 安装 `0`，APK 4,281,334 bytes，SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`，原生 Activity 启动 `0`，WebView UI 可见；WebView `com.android.webview 125.0.6422.113`；Firefox 与 X Browser 的启动、地址栏、导航、当前 PWA 页面文本均可见。设备是 redroid `redroid13_x86_64` / Android 13 / x86_64，非实体 Android。
 
 输出同时明确：`browser_login_attempted=False`、`browser_login_ready=False`、`browser_login_detail=未提供运行时测试密码`。因此本轮没有登录 PASS，也没有读取、提交或保存账号密码。原生 APK 只证明 WebView 壳启动，不能替代实体设备上的登录、导入、编辑、素材、导出、错误脱敏和离线恢复；当前主机服务为 HTTP，而原生 App API 设置要求 HTTPS，未伪造 HTTPS 配置绕过。
 
@@ -918,7 +918,7 @@ API 多轮实际执行命令原文为：`go test -tags test ./internal/api -shor
 
 ### 22.4 redroid 替代证据
 
-当前 redroid `192.168.192.159:5554`、访问主机 `192.168.192.24`。最近一次脚本在 V10 代码前后均必须重新确认：脚本构建当前 `web/dist`，健康轮询、主机 TCP、APK 安装、Activity、WebView 和 Firefox/X Browser 页面条件均通过；设备为 redroid13_x86_64 / Android 13 / x86_64，WebView `125.0.6422.113`，APK SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。脚本没有运行时密码时输出 `browser_login_attempted=False`，不把登录写成 PASS。该证据只能说明 Android 容器替代子项，不能替代实体 Android、鸿蒙、PWA 真机、人工触控或 HTTPS 原生 API。
+当前 redroid `{lan-ip}:5554`、访问主机 `{lan-ip}`。最近一次脚本在 V10 代码前后均必须重新确认：脚本构建当前 `web/dist`，健康轮询、主机 TCP、APK 安装、Activity、WebView 和 Firefox/X Browser 页面条件均通过；设备为 redroid13_x86_64 / Android 13 / x86_64，WebView `125.0.6422.113`，APK SHA-256 `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13`。脚本没有运行时密码时输出 `browser_login_attempted=False`，不把登录写成 PASS。该证据只能说明 Android 容器替代子项，不能替代实体 Android、鸿蒙、PWA 真机、人工触控或 HTTPS 原生 API。
 
 ### 22.5 A-E 外部阻断矩阵和缺失条件
 
@@ -949,7 +949,7 @@ Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 前对 V10
 ### 23.1 P1-V539-APK-1 TDD 复现、根因、修复与验证
 
 - **RED**：新增脚本契约要求当前 dist 必须经过 `cap copy android`、`assembleDebug` 和 `--rerun-tasks`。旧脚本运行 `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --reporter=verbose` 退出码 `1`，6 项中 1 项失败，缺少 `cap.cmd`。
-- **首次 GREEN 暴露的脚本缺陷**：修复后第一次实际运行使用 JDK 21/Android SDK，web build 和 `cap copy android` 均为 `0`，但 Gradle 从仓库根目录执行，退出码 `1`，日志为 `E:\Qin\ai\new_docket_cut does not contain a Gradle build`。根因是 Gradle 工作目录错误，不是 APK 或生产代码失败。
+- **首次 GREEN 暴露的脚本缺陷**：修复后第一次实际运行使用 JDK 21/Android SDK，web build 和 `cap copy android` 均为 `0`，但 Gradle 从仓库根目录执行，退出码 `1`，日志为 `{repo} does not contain a Gradle build`。根因是 Gradle 工作目录错误，不是 APK 或生产代码失败。
 - **修复**：`scripts/redroid-smoke-v539.ps1:12-67,220` 现在在当前 `web/dist` 构建后校验 Java/Android SDK，执行 `cap copy android`，进入 `android` 项目目录执行 `assembleDebug --no-daemon --rerun-tasks`，校验 APK 产物新鲜时间戳；缺失工具、copy、构建或产物检查失败均抛错并阻止安装。支持 `V539_JAVA_HOME`/`V539_ANDROID_SDK` 或标准环境变量，不下载安装 JDK/SDK/Android Studio/驱动/证书。
 - **GREEN**：修正工作目录后，契约测试为 `6/6`、退出码 `0`；使用已存在 JDK 21/Android SDK 的 PowerShell 7 脚本退出码 `0`。web build、Capacitor copy、Gradle `assembleDebug`、APK 安装、Activity、WebView、Firefox/X Browser 页面子项均通过；未提供运行时密码，登录未尝试。
 - **同源验证**：新 APK 为 `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。读取 APK zip 的 `assets/public` 后，与当前 `web/dist` 逐文件 SHA-256 比较：`dist_files=23`、`mismatches=0`；APK 额外的 2 个 Cordova 兼容文件不属于 Vite dist。
@@ -1011,7 +1011,7 @@ Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 修复后�
 本轮严格区分三类证据：
 
 1. 内部代码、测试、文档和受控 Chromium 证据：可在当前工作区复现。
-2. redroid `192.168.192.159:5554` / 主机 `192.168.192.24` 的 Android 容器替代证据：只能覆盖部分安装、启动、WebView 和浏览器路径。
+2. redroid `{lan-ip}:5554` / 主机 `{lan-ip}` 的 Android 容器替代证据：只能覆盖部分安装、启动、WebView 和浏览器路径。
 3. 实体手机、鸿蒙设备、真实 NAS/SMB、真实素材、真实账号、HTTPS 和真机性能：当前缺失，不能用替代证据关闭。
 
 本轮没有修改 `docs/agent-workflow/`，没有提交 cookies、凭据或伪造外部验收结果。
@@ -1035,7 +1035,7 @@ Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 修复后�
 
 #### P1-V539-EXT-1：HTTPS、真实性能和实体设备外部边界
 
-- **触发与实际输入**：原生 App API 设置要求 HTTPS；当前受控服务和 redroid 主机地址为 `http://192.168.192.24:8080`。本机 `perf/bench-render.ts` 输出 `PASS-MOCK-INSUFFICIENT`，不能替代真实 P-04。
+- **触发与实际输入**：原生 App API 设置要求 HTTPS；当前受控服务和 redroid 主机地址为 `http://{lan-ip}:8080`。本机 `perf/bench-render.ts` 输出 `PASS-MOCK-INSUFFICIENT`，不能替代真实 P-04。
 - **根因**：真实证据依赖受信任 HTTPS 端点、实体 Android/鸿蒙/手机、设备与 WebView 版本、真实账号、真实素材和 P-03/P-04/P-08 原始数据；这些是当前环境缺失的外部资源，不是可由 mock 或桌面 Chromium 推断的代码结论。
 - **修复**：本轮不伪造 HTTPS，不修改 App 配置绕过 HTTPS，不把 redroid、mock、桌面 Chromium 或工作区 fixture 升级为真机 PASS。
 - **验证**：redroid 替代脚本退出码 `0`，但 A-E 矩阵的 A/B/C/D/E 仍全部 `BLOCKED`；`bench-render.ts` 退出码 `1` 且显式标记 mock 不足。
@@ -1047,7 +1047,7 @@ Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 修复后�
 | `P2-V539-SEC-3` `last_error` 技术详情 | AI 状态和导出详情向已认证前端返回 `last_error` 技术原文，可能含路径/内部错误；普通错误 UI 脱敏不覆盖该详情契约。 | 未改变既有“查看详情”行为；需先定义安全详情格式，再同步 API/UI 回归。 | 源码静态复核 `internal/api/api.go:102,6134-6163`、`web/src/ExportPage.tsx`；未伪造为已闭合。 |
 | `P2-V539-DOC-1` O-05 表格漂移 | 需求 V14 §13 已废弃 O-05，但验收表仍保留删除线历史行，当前权威章节与表格并存。 | 需在正式需求修订中明确历史分区或移除行，并追加需求文档修订历史；本轮不修改需求范围。 | 读取当前 V14 和路线图 V6；状态仍未闭合。 |
 | `P2-V539-TEST-2` ADB 密码参数 | 配置登录时密码通过 `adb shell input text` 作为子进程参数传递；未硬编码、未打印，但本机进程可见性风险存在。 | 无测试账号，未尝试运行时登录；需改为不暴露命令参数的输入通道后再验证。 | redroid 输出 `browser_login_attempted=False`，没有伪造登录 PASS。 |
-| `P2-V539-TEST-3` BaseUrl 不一致 | 脚本参数可改变 `BaseUrl`，但健康检查固定 `127.0.0.1:8080`，ADB TCP 探测固定 `192.168.192.24:8080`。 | 需定义自定义主机/端口契约并补脚本回归；默认地址本轮通过不等于自定义地址已验证。 | 默认 `BaseUrl` redroid 通过；自定义场景未验证。 |
+| `P2-V539-TEST-3` BaseUrl 不一致 | 脚本参数可改变 `BaseUrl`，但健康检查固定 `127.0.0.1:8080`，ADB TCP 探测固定 `{lan-ip}:8080`。 | 需定义自定义主机/端口契约并补脚本回归；默认地址本轮通过不等于自定义地址已验证。 | 默认 `BaseUrl` redroid 通过；自定义场景未验证。 |
 | `P2-V539-SEC-4` 外部目录非法项 | `ExternalStorageDirs` 非法条目主要 warning，运行时 helper 仍可能按工作目录解析；空白白名单已单独 fail-closed。 | 需明确启动期拒绝策略并补配置边界测试，未在本轮扩大配置行为。 | `internal/config/config.go:264-326` 静态复核；空白白名单回归通过。 |
 | `P2-V539-TEST-4` topActivity 失败聚合 | top activity 无匹配现在安全输出空值，但查询失败未加入统一 `$failures`，可能随脚本 exit 0。 | 需定义诊断失败是否阻断 App 验收并补契约；本轮只保留空值不崩溃修复。 | redroid 当前 top activity 有值；契约测试覆盖空值安全读取，不覆盖失败聚合。 |
 | `P2-V539-IMPORT-1` 导入快照测试覆盖不足 | 当前新增测试覆盖单文件 import/helper 与 relink ProbeFn 路径；batch、队列 fallback、符号链接替换、任务级清理和异常退出尚无端到端回归。 | 需在不引入真实 NAS 依赖的前提下补 batch/队列/cleanup 测试，再用 NAS 复核真实语义。 | `go test` 目标测试与全量通过，但覆盖缺口仍存在，不能写成全路径证明。 |
@@ -1061,7 +1061,7 @@ Confucius（Agent ID `019fc504-9e60-7a41-b510-9a06003a189b`）在 V11 修复后�
 
 最新 `pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` 退出码为 `0`：
 
-- 目标 redroid：`192.168.192.159:5554`；服务主机：`192.168.192.24`；服务地址：`http://192.168.192.24:8080`。
+- 目标 redroid：`{lan-ip}:5554`；服务主机：`{lan-ip}`；服务地址：`http://{lan-ip}:8080`。
 - 脚本先构建当前 `web/dist`，再执行 `cap copy android`、`assembleDebug --no-daemon --rerun-tasks`；不是预存旧 dist/APK。
 - 服务 health poll `3`，主机 TCP `0`，APK 安装 `0`，App 启动 `0`，WebView UI ready；WebView `com.android.webview 125.0.6422.113`。
 - 本轮 fresh build APK `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`；当前 `web/dist` 23 个文件与 APK `assets/public` 逐文件 hash 一致，mismatch `0`，APK 额外 Cordova 文件 `2`。提示中的历史替代证据 SHA `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13` 未作为本轮当前 APK 证据。
@@ -1142,7 +1142,7 @@ P0 无需复现。此前已闭合的 P1 和 V13 以前的 P2 复现、根因、�
 
 #### P1-V539-EXT-1：HTTPS、实体设备、真机性能和真实 NAS/素材外部边界
 
-- **文件/触发/输入**：原生 App API 设置要求 HTTPS，而当前服务实际为 `http://192.168.192.24:8080`；P-03/P-04/P-08 需要实体设备、真实素材和原始测量。
+- **文件/触发/输入**：原生 App API 设置要求 HTTPS，而当前服务实际为 `http://{lan-ip}:8080`；P-03/P-04/P-08 需要实体设备、真实素材和原始测量。
 - **日志/退出码**：`npx.cmd tsx perf/bench-render.ts` 退出码 `1`，输出 `PASS-MOCK-INSUFFICIENT`；redroid 替代脚本退出码 `0`，但不覆盖实体设备或 HTTPS。
 - **根因**：缺少受信任 HTTPS 端点、实体 Android/鸿蒙/手机、测试账号、真实 4K/H.264 一分钟素材、NAS/SMB 授权和弱网注入方案；这些不是本地代码或 mock 可以推断的条件。
 - **修复/延期与验证**：本轮不修改 App 配置绕过 HTTPS，不把 redroid、mock、桌面 Chromium 或 fixture 升级为真实 PASS。A-E 仍全部 `BLOCKED`，必须由具备真实资源的另一位独立 Agent/现场人员重跑。
@@ -1172,7 +1172,7 @@ P0 无需复现。此前已闭合的 P1 和 V13 以前的 P2 复现、根因、�
 
 最新命令 `$env:V539_JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:V539_ANDROID_SDK='D:\Dev\Android\sdk'; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` 退出码 `0`。
 
-- 目标 redroid 为 `192.168.192.159:5554`，访问主机为 `192.168.192.24`，服务地址为 `http://192.168.192.24:8080`。脚本先构建当前 `web/dist`，再 `cap copy android` 和 `assembleDebug --no-daemon --rerun-tasks`，未使用旧 dist。
+- 目标 redroid 为 `{lan-ip}:5554`，访问主机为 `{lan-ip}`，服务地址为 `http://{lan-ip}:8080`。脚本先构建当前 `web/dist`，再 `cap copy android` 和 `assembleDebug --no-daemon --rerun-tasks`，未使用旧 dist。
 - 主机 TCP、APK 安装、App 启动和 UI ready 均为 `0/通过`；WebView 为 `com.android.webview 125.0.6422.113`；Firefox/X Browser 地址栏、导航和 PWA 可见均通过。
 - 当前 APK 为 `4,281,454` bytes，SHA-256 为 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。当前 dist 23 个文件与 APK `assets/public` 逐文件比较 `mismatch=0`，APK 额外 Cordova 文件 2 个。用户提示中的历史 SHA `4E7DDD109FE8AA4F8865FCBC5C92BB2F4D208B390E02C659F61B1A385C9D7C13` 未作为当前证据。
 - 没有运行时测试密码，脚本输出 `browser_login_attempted=False`、`browser_login_ready=False`；不能声称 Firefox/X Browser 或原生 App 登录 PASS。redroid 仅覆盖容器替代证据，不能关闭实体 Android、鸿蒙、PWA 真机、HTTPS 或性能门禁。
@@ -1255,7 +1255,7 @@ V15 将 quick_hash 恢复为快速去重/跨项目匹配指纹；异步导入另
 
 最新 scripts/redroid-smoke-v539.ps1 退出码为 0：
 
-- redroid 192.168.192.159:5554，访问主机 192.168.192.24，服务地址 `http://192.168.192.24:8080`；脚本自行构建当前 web/dist，执行 cap copy android 和 assembleDebug --no-daemon --rerun-tasks，没有使用旧 dist。
+- redroid {lan-ip}:5554，访问主机 {lan-ip}，服务地址 `http://{lan-ip}:8080`；脚本自行构建当前 web/dist，执行 cap copy android 和 assembleDebug --no-daemon --rerun-tasks，没有使用旧 dist。
 - health poll 3，主机 TCP、APK 安装和 App 启动退出码均为 0；WebView com.android.webview 125.0.6422.113；Firefox/X Browser 地址栏、导航、PWA 页面可见均通过。
 - 当前 APK 4,281,454 bytes，SHA-256 5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A；APK assets/public 与当前 dist 逐文件比较：23/23、mismatches=0，额外 Cordova 文件 2 个。
 - 未提供运行时测试密码，输出 browser_login_attempted=False、browser_login_ready=False；不能宣称运行时登录 PASS。提示中的历史 SHA 4E7DDD... 未作为当前 APK 证据。
@@ -1359,16 +1359,16 @@ P1 `P1-V539-IMPORT/PERF-1` 的文件、输入、静态日志边界、根因、�
 
 #### P2-V539-TEST-7：redroid 脚本依赖历史 ADB 会话
 
-- **文件与触发条件**：`scripts/redroid-smoke-v539.ps1:76-88,218-221,286-288`；目标 `192.168.192.159:5554` TCP 可达但 `adb devices -l` 为空时运行脚本。
-- **实际输入、日志与退出码**：修复前 `Test-NetConnection` 为 `True`，但未主动连接，脚本全部 `adb -s 192.168.192.159:5554` 命令 exit `1`，最终 exit `5`；这证明“端口可达”不等于 ADB 会话可用。
+- **文件与触发条件**：`scripts/redroid-smoke-v539.ps1:76-88,218-221,286-288`；目标 `{lan-ip}:5554` TCP 可达但 `adb devices -l` 为空时运行脚本。
+- **实际输入、日志与退出码**：修复前 `Test-NetConnection` 为 `True`，但未主动连接，脚本全部 `adb -s {lan-ip}:5554` 命令 exit `1`，最终 exit `5`；这证明“端口可达”不等于 ADB 会话可用。
 - **根因与修复**：脚本假设外部已有 ADB session。新增 `Connect-AdbTarget` 执行 `adb connect $Serial`，随后调用 `Invoke-Adb @("get-state")`，仅当连接 exit `0` 且状态严格为 `device` 才继续，否则 fail-fast；输出 `adb_connect_exit`、`adb_state_ready` 和不含凭据的连接详情。
-- **验证结果**：新增契约使 RED 为 `12/13`、GREEN 为 `13/13`；当前 redroid 脚本 exit `0`，`adb_connect_exit=0`、`adb_state_ready=True`、`already connected to 192.168.192.159:5554`。运行时密码仍未提供，未提交或输出凭据。
+- **验证结果**：新增契约使 RED 为 `12/13`、GREEN 为 `13/13`；当前 redroid 脚本 exit `0`，`adb_connect_exit=0`、`adb_state_ready=True`、`already connected to {lan-ip}:5554`。运行时密码仍未提供，未提交或输出凭据。
 
 ### 28.3 redroid 替代证据（不是实体设备 PASS）
 
 当前命令 `$env:V539_JAVA_HOME='D:\Dev\Tools\MicrosoftOpenJDK21\jdk-21.0.11+10'; $env:V539_ANDROID_SDK='D:\Dev\Android\sdk'; pwsh.exe -NoProfile -File .\scripts\redroid-smoke-v539.ps1` exit `0`，耗时约 `110.5s`。
 
-- 目标 redroid `192.168.192.159:5554`，访问主机 `192.168.192.24`，服务地址 `http://192.168.192.24:8080`；`adb connect`/`get-state=device` 通过。
+- 目标 redroid `{lan-ip}:5554`，访问主机 `{lan-ip}`，服务地址 `http://{lan-ip}:8080`；`adb connect`/`get-state=device` 通过。
 - 脚本先构建当前 `web/dist`，再执行 `cap copy android` 和 `assembleDebug --no-daemon --rerun-tasks`；Gradle `93 actionable tasks`、`BUILD SUCCESSFUL`，未使用旧 dist。
 - 主机 TCP probe、APK 安装、App 启动均 exit `0`；WebView 为 `com.android.webview 125.0.6422.113`，top activity 为 `com.newdocketcut.app/.MainActivity`；Firefox/X Browser 地址栏、导航、PWA 页面可见均通过。
 - 当前 APK `4,281,454` bytes，SHA-256 `5F02332FC919DF5D0F3652F3DDC5F5E93B7B214FD48D0AEB73842457D741130A`。当前 dist 23 个资产与 APK `assets/public` 逐文件 hash 一致；用户提供的 `4E7D...D7C13` 是历史指纹，不作为本轮当前证据。
@@ -1515,7 +1515,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | `P2-V539-SEC-3` | `internal/api/api.go:102,6113-6179,6219-6306`、`web/src/ExportPage.tsx:289,350,594-623`；AI/导出错误若含 `C:\secret`、NAS 路径或内部 URL，`last_error` 仍可被已认证详情接口/UI返回。 | 静态确认；本轮未凭 fixture 伪造 API/UI 已脱敏。需先定义“查看详情”的安全字段和日志保留策略，再补回归。 |
 | `P2-V539-DOC-1` | 需求 V14 `:157` 保留删除线 O-05 历史表行，`:322` 又声明 O-05 不属当前验收。 | 文档读取确认漂移，不影响运行时；需由需求维护者把历史项移入明确历史分区或删除，并追加需求文档修订。 |
 | `P2-V539-TEST-2` | `scripts/redroid-smoke-v539.ps1:170-191` 在配置运行时密码时使用 `adb shell input text $Password`；本轮 `REDROID_TEST_PASSWORD` 未设置。 | 未读取或输出密码，未执行运行时登录；需设计不把密码放进子进程参数的输入通道后再验证。 |
-| `P2-V539-TEST-3` | `scripts/redroid-smoke-v539.ps1:225,250,266` 接受 `$BaseUrl`，但健康检查固定 `127.0.0.1:8080`、ADB TCP 探测固定 `192.168.192.24:8080`；自定义 BaseUrl 是触发输入。 | 默认地址未做 redroid 运行时验收（Java 前置阻断），自定义地址没有行为回归；需先明确服务监听端口与可达主机参数契约。 |
+| `P2-V539-TEST-3` | `scripts/redroid-smoke-v539.ps1:225,250,266` 接受 `$BaseUrl`，但健康检查固定 `127.0.0.1:8080`、ADB TCP 探测固定 `{lan-ip}:8080`；自定义 BaseUrl 是触发输入。 | 默认地址未做 redroid 运行时验收（Java 前置阻断），自定义地址没有行为回归；需先明确服务监听端口与可达主机参数契约。 |
 | `P2-V539-SEC-4` | `internal/config/config.go:256-334` 对相对路径、嵌套路径等只记录 warning，`cmd/server/main.go:111-112` 仍把原始列表传入运行时；配置非法项是触发输入。 | 静态确认运行时配置链路；未用工作目录 fixture 宣称实际放行。需明确 fail-fast 或过滤后保留策略，避免改变“磁盘暂未挂载仍可启动”的既有语义。 |
 | `P2-V539-IMPORT-1` | `internal/api/api.go:779-990,2743-2881`；批量 fallback、符号链接替换、进程异常退出、清理失败和真实 NAS 输入仍未形成全路径行为回归。 | 正常批量 staging fixture 已通过，但按要求不把覆盖缺口写成全路径 PASS；需故障注入和授权 NAS。 |
 | `P2-V539-IMPORT-2` | `internal/api/api.go:900-1007`；配额检查在 staging 复制前，`:972` 忽略 `RemoveAll` 错误，`cmd/server/main.go:114` 无启动扫描。并发超配额、强制终止和清理失败是触发条件。 | 本轮未把本地正常清理测试升级为异常生命周期证据；需定义 staging 配额预留、失败告警和启动扫描策略后实现。 |
@@ -1598,7 +1598,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 
 ### 32.3 用户授权的 redroid 5554 替代证据
 
-本轮按用户明确授权使用 `192.168.192.159:5554`（不改变脚本默认安全边界的其他端口约定）。命令先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --no-daemon --rerun-tasks`、APK 安装和运行时检查；退出码为 `0`。
+本轮按用户明确授权使用 `{lan-ip}:5554`（不改变脚本默认安全边界的其他端口约定）。命令先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --no-daemon --rerun-tasks`、APK 安装和运行时检查；退出码为 `0`。
 
 - Java：Microsoft OpenJDK `21.0.12`；Android SDK 与 Gradle 构建成功。
 - APK：`4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
@@ -1643,7 +1643,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 
 本小节保留 V22 的历史运行记录，不代表 V23 最新重跑；V23 本次未提供运行时密码，当前证据以 §34.3 为准。
 
-命令使用 `192.168.192.159:5554`、`http://192.168.192.24:8080`、Java `21.0.12`、Android SDK，先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --rerun-tasks`、安装和运行时检查；脚本退出码 `0`。
+命令使用 `{lan-ip}:5554`、`http://{lan-ip}:8080`、Java `21.0.12`、Android SDK，先重建当前 `web/dist`，再执行 Capacitor copy、Gradle `assembleDebug --rerun-tasks`、安装和运行时检查；脚本退出码 `0`。
 
 - APK `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
 - ADB `device`；WebView `com.android.webview 125.0.6422.113`；top activity `com.newdocketcut.app/.MainActivity`。
@@ -1683,12 +1683,12 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 867 tests；仅有既有 jsdom Canvas 未实现提示。 |
 | `npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules，JS `333.66 kB`、CSS `4.42 kB`。 |
 | `npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；19/19。 |
-| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | `0`；见 34.3。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554` | `0`；见 34.3。 |
 | `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
 
 ### 34.3 5554 redroid 替代证据
 
-- 使用 `HealthUrl=http://127.0.0.1:8080` 与 `BaseUrl=http://192.168.192.24:8080` 分离健康检查和 redroid 访问；脚本仅接受 ADB 5554、HTTP 根 URL，拒绝 userinfo/query/fragment/path。
+- 使用 `HealthUrl=http://127.0.0.1:8080` 与 `BaseUrl=http://{lan-ip}:8080` 分离健康检查和 redroid 访问；脚本仅接受 ADB 5554、HTTP 根 URL，拒绝 userinfo/query/fragment/path。
 - 受控 Go 服务使用临时 CONFIG、DataDir、media_roots；本次输出 `redroid_config_isolated=True`，脚本 finally 清理临时目录。
 - Java `21.0.12`、APK `4,281,450` bytes、SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；ADB `device`、host TCP probe、安装、应用启动、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面均通过。
 - 本次未设置 `REDROID_TEST_PASSWORD`，输出 `browser_login_attempted=False`；不能把本次结果写成账号登录通过。该证据仍仅为 Android 13 redroid 容器替代，不是实体 Android、鸿蒙、PWA 真机、物理触控或真机性能验收。
@@ -1719,7 +1719,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | `go test -tags test ./... -short -count=1 -timeout 300s` | `0`；13 个包全绿，`internal/api` 75.297s。 |
 | `go vet -tags test ./...` | `0`。 |
 | `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 871 tests。 |
-| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_cleanup_ok=True`，见 35.3。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_cleanup_ok=True`，见 35.3。 |
 | `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
 
 ### 35.3 当前 5554 替代证据
@@ -1755,7 +1755,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | PowerShell 7 parser | `0`；`redroid_ps_parse=PASS`。 |
 | `go test -tags test ./... -short -count=1 -timeout 300s` + `go vet -tags test ./...` | 均退出 `0`；13 个 Go 包全绿。 |
 | `npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 874 tests；仅既有 jsdom Canvas 提示。 |
-| `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
 | 同脚本设置无效临时密码的负向登录分支 | 主体退出 `5`（runtime login 失败）；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`，设备端密码文件探针为 `0`。 |
 | `D:\Dev\npm-global\codegraph.cmd sync/status` | `0`；187 files / 3,220 nodes / 8,317 edges，pending 0，Index up to date。 |
 
@@ -1792,7 +1792,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 
 ### 37.3 5554 redroid 替代证据
 
-- 使用 `V539_JAVA_HOME=D:\Dev\microsoft-jdk-21.0.12\jdk-21.0.12+8`、`V539_ANDROID_SDK=D:\Dev\Android\sdk`，当前 dist → Capacitor copy → Gradle APK 构建、服务健康、ADB `192.168.192.159:5554`、安装/启动、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面全部通过，脚本退出码 `0`。
+- 使用 `V539_JAVA_HOME=D:\Dev\microsoft-jdk-21.0.12\jdk-21.0.12+8`、`V539_ANDROID_SDK=D:\Dev\Android\sdk`，当前 dist → Capacitor copy → Gradle APK 构建、服务健康、ADB `{lan-ip}:5554`、安装/启动、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面全部通过，脚本退出码 `0`。
 - 本次输出 `redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`；未提供运行时测试密码，`browser_login_attempted=False`，不宣称账号登录通过。
 - APK 为 `4,281,450` bytes，SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。该结果仍只是 redroid 容器替代证据，不替代实体 Android、鸿蒙、物理触控、HTTPS、NAS 或真机性能门禁。
 
@@ -1842,7 +1842,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 
 ### 38.4 5554 redroid 替代证据与外部边界
 
-本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080`，只允许 5554；当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → 安装/启动链路退出码均为 0，`server_health_ready=True`、`adb_state_ready=True`、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面均 ready。APK `4,281,450` bytes，SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。无运行时测试密码，`browser_login_attempted=False`，不宣称登录 PASS。redroid 仍不能替代实体 Android/鸿蒙、物理触控、HTTPS、NAS、真实账号/素材、弱网或真机性能。
+本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:8080 -HealthUrl http://127.0.0.1:8080`，只允许 5554；当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → 安装/启动链路退出码均为 0，`server_health_ready=True`、`adb_state_ready=True`、WebView `125.0.6422.113`、topActivity、Firefox/X Browser 页面均 ready。APK `4,281,450` bytes，SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。无运行时测试密码，`browser_login_attempted=False`，不宣称登录 PASS。redroid 仍不能替代实体 Android/鸿蒙、物理触控、HTTPS、NAS、真实账号/素材、弱网或真机性能。
 
 ### 38.5 当前阶段判断
 
@@ -1885,7 +1885,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 
 ### 39.4 5554 redroid 替代证据
 
-本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080`，仅使用 ADB 5554。当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面均通过，脚本退出码 `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。
+本轮重新运行 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:8080 -HealthUrl http://127.0.0.1:8080`，仅使用 ADB 5554。当前 dist → Capacitor copy → Gradle `assembleDebug --rerun-tasks` → APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面均通过，脚本退出码 `0`；`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。
 
 - APK `4,281,450` bytes，SHA-256：`27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
 - WebView `125.0.6422.113`；`server_health_ready=True`、`adb_state_ready=True`、`app_webview_ui_ready=True`、两个浏览器页面 `page_ready=True`。
@@ -1924,7 +1924,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | `cd web; npx.cmd vitest run --pool=threads --maxWorkers=1` | `0`；43 files / 877 tests。 |
 | `cd web; npx.cmd tsc -b`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
 | PowerShell 7 `[System.Management.Automation.Language.Parser]::ParseFile` | `PASS`；脚本无语法错误。 |
-| `pm clear com.mmbox.xbrowser.pro`、`pm clear org.mozilla.firefox` 后运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`server_health_ready=True`、`adb_state_ready=True`、APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| `pm clear com.mmbox.xbrowser.pro`、`pm clear org.mozilla.firefox` 后运行 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:8080 -HealthUrl http://127.0.0.1:8080` | `0`；`server_health_ready=True`、`adb_state_ready=True`、APK 安装/启动、WebView、topActivity、Firefox/X Browser 页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
 | 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
 | 地址栏原始证据 | Firefox `address_ready=True`；X Browser `address_ready=False`、`page_ready=True`，属于首次引导/页面布局下控件不可识别，已保留原始字段且不影响导航、页面和登录结论。 |
 | CodeGraph / 文档 / diff | CodeGraph `189 files / 3,274 nodes / 8,195 edges`，pending 0；4 个门禁文档 Markdownlint `0 issues`；`git diff --check` `0`。 |
@@ -1966,7 +1966,7 @@ V18 没有解除任何 A-E 外部阻断，也没有将 Ohm 的只读审计误写
 | `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
 | `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；29/29 契约。 |
 | `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；190 files / 3,292 nodes / 8,250 edges，索引为最新。 |
-| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554` | `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
 | 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
 
 ### 41.4 阶段结论
@@ -2006,7 +2006,7 @@ V30 已关闭可在本机证明的 staging 配额预留阻断，当前可继续�
 | `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
 | `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；30/30 契约。 |
 | `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；194 files / 3,330 nodes / 8,298 edges，索引为最新。 |
-| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | 修复后 exit `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
+| PowerShell 7 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554` | 修复后 exit `0`；清空 Firefox/X Browser 数据后服务健康、ADB、APK 安装/启动、WebView、两个浏览器页面和 `admin/admin` 登录均通过；`browser_login_attempted=True`、`browser_login_ready=True`、两项清理均为 True。 |
 | 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
 
 ### 42.4 阶段结论
@@ -2043,7 +2043,7 @@ V31 已闭合可在本机证明的 staging 跨进程竞争，并修复了 5554 �
 | `cd web; npx.cmd tsc -b --pretty false`、`npm.cmd run build` | 均为 `0`；Vite 8.0.16，61 modules。 |
 | `cd web; npx.cmd vitest run scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1` | `0`；30/30 契约。 |
 | `D:\Dev\npm-global\codegraph.cmd sync`、`status` | `Already up to date`；194 files / 3,332 nodes / 8,297 edges，索引为最新。 |
-| PowerShell 7 当前源码 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554` | exit `0`；先清空 Firefox/X Browser 数据，再构建 web/dist、Capacitor、Gradle、安装/启动 APK、检查 WebView、Firefox/X Browser 页面及 `admin/admin` 登录；`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
+| PowerShell 7 当前源码 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554` | exit `0`；先清空 Firefox/X Browser 数据，再构建 web/dist、Capacitor、Gradle、安装/启动 APK、检查 WebView、Firefox/X Browser 页面及 `admin/admin` 登录；`browser_login_ready=True`、`redroid_password_cleanup_ok=True`、`redroid_cleanup_ok=True`。 |
 | 当前 APK 工件 | `4,281,450` bytes；SHA-256 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`；WebView `125.0.6422.113`。 |
 
 ### 43.4 阶段结论
@@ -2076,7 +2076,7 @@ V32 已收口可在本机证明的 staging 锁等待 P2，可进入“独立外�
 | PowerShell 7 AST 解析 | redroid_ps_parse=PASS。 |
 | D:\Dev\npm-global\codegraph.cmd sync、status | Already up to date；194 files / 3,341 nodes / 8,117 edges。 |
 | Markdownlint（AGENTS/CLAUDE/CHANGELOG/report/V33 计划/项目覆盖层） | 0 issues；git diff --check 退出 0，仅有既有 LF→CRLF 提示。 |
-| PowerShell 7 scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 | exit 0；清空 Firefox/X Browser/原生包数据后重建安装启动，WebView 125.0.6422.113、页面、admin/admin 登录通过；browser_login_ready=True、两项清理均为 True。 |
+| PowerShell 7 scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 | exit 0；清空 Firefox/X Browser/原生包数据后重建安装启动，WebView 125.0.6422.113、页面、admin/admin 登录通过；browser_login_ready=True、两项清理均为 True。 |
 | 当前 APK 工件 | 4,281,390 bytes；SHA-256 81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132。 |
 
 ### 44.4 阶段结论
@@ -2136,8 +2136,8 @@ V34 已闭合可在本机证明的外部目录配置过滤 P2，并修复测试�
 
 ### 46.1 SMB 端点只读探测
 
-- `192.168.192.24:445` 可达；`net view \\192.168.192.24` 显示共享 `smb`。
-- `\\192.168.192.24\smb\test_video.mp4` 可由当前 Windows 会话读取：`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`。
+- `{lan-ip}:445` 可达；`net view \\{lan-ip}` 显示共享 `smb`。
+- `\\{lan-ip}\smb\test_video.mp4` 可由当前 Windows 会话读取：`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`。
 - FFprobe 结果为 H.264 `1280x720`、`30/1` fps、AAC、`90.000000` 秒。
 - 以上只证明当前会话对一个 SMB 端点和一个小型素材的正常读取，不证明 NAS 产品身份、独立授权凭据、真实 NAS 目录策略或大文件性能。
 
@@ -2172,8 +2172,8 @@ V34 已闭合可在本机证明的外部目录配置过滤 P2，并修复测试�
 
 ### 47.1 端点与素材状态
 
-- `192.168.192.24:445` 仍可达；在本次隔离受控服务启动前，`8080`、`443` 无应用响应；该时序证据不用于推断 NAS/HTTPS 功能结论。`192.168.192.159:5554` 可达并返回 `device`。
-- `\\192.168.192.24\smb` 仍列出 `test_video.mp4`；当前读取为 `2,122,580` bytes，SHA-256 与前次一致；SHA-256 读取耗时约 `179 ms`；FFprobe 结果保持 H.264 1280x720/30fps、AAC、90s。
+- `{lan-ip}:445` 仍可达；在本次隔离受控服务启动前，`8080`、`443` 无应用响应；该时序证据不用于推断 NAS/HTTPS 功能结论。`{lan-ip}:5554` 可达并返回 `device`。
+- `\\{lan-ip}\smb` 仍列出 `test_video.mp4`；当前读取为 `2,122,580` bytes，SHA-256 与前次一致；SHA-256 读取耗时约 `179 ms`；FFprobe 结果保持 H.264 1280x720/30fps、AAC、90s。
 - 隔离 SMB 正常导入脚本重新运行：健康检查 `true`、登录 HTTP `200`、导入 HTTP `202`、`import_latency_ms=20`、最终 `ready`，临时环境清理成功。
 
 ### 47.2 5554 redroid 当日证据
@@ -2238,8 +2238,8 @@ V34 已闭合可在本机证明的外部目录配置过滤 P2，并修复测试�
 
 ### 49.3 5554 原生壳现场检查
 
-- `192.168.192.159:5554` 当前为 ADB `device`；直接冷启动 `com.newdocketcut.app/.MainActivity` 后，UI hierarchy 显示 `android.webkit.WebView`、标题“手机视频编辑器”和“项目/新建”页面，前台为 `MainActivity`。
-- 该检查只证明原生包冷启动和首屏渲染。原生设置面板对 API 地址强制 HTTPS，而当前现场 `192.168.192.24:8080`、`:443` 和 `100.126.76.54:8080`、`:443` 均无应用响应，因此未进行原生登录/导入/剪辑/导出完整业务验收。
+- `{lan-ip}:5554` 当前为 ADB `device`；直接冷启动 `com.newdocketcut.app/.MainActivity` 后，UI hierarchy 显示 `android.webkit.WebView`、标题“手机视频编辑器”和“项目/新建”页面，前台为 `MainActivity`。
+- 该检查只证明原生包冷启动和首屏渲染。原生设置面板对 API 地址强制 HTTPS，而当前现场 `{lan-ip}:8080`、`:443` 和 `{tailscale-ip}:8080`、`:443` 均无应用响应，因此未进行原生登录/导入/剪辑/导出完整业务验收。
 - 5554 redroid 仍是替代环境；不升级为实体 Android/鸿蒙、物理触控、可信 HTTPS 或真机性能 PASS。
 
 ### 49.4 阶段结论
@@ -2525,7 +2525,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 ### 61.1 验证目标与动作
 
 - 当前 V51 已重建 APK，但浏览器替代证据需要与最新源码、最新 Web dist 和隔离后端同轮刷新；本轮不使用历史 APK、旧服务或旧页面输出。
-- 运行 `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554`，脚本拒绝非 `5554` 端口，重建当前 Web/APK，启动临时隔离服务，并通过 ADB 读取 WebView、Firefox 和 X Browser UI。
+- 运行 `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554`，脚本拒绝非 `5554` 端口，重建当前 Web/APK，启动临时隔离服务，并通过 ADB 读取 WebView、Firefox 和 X Browser UI。
 - 运行时密码未提供，脚本不注入登录凭据；登录项保持 `browser_login_attempted=False`，避免把未执行写成 PASS。
 
 ### 61.2 5554 当前源码 GREEN 证据
@@ -2579,9 +2579,9 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 ### 63.1 复现与定位
 
-- 当前 `adb devices -l` 将 `192.168.192.159:5554` 与 `:5556` 标为 `offline`；`adb connect 192.168.192.159:5554` 在 10 秒握手后返回失败，`get-state` 返回 `device offline`。
+- 当前 `adb devices -l` 将 `{lan-ip}:5554` 与 `:5556` 标为 `offline`；`adb connect {lan-ip}:5554` 在 10 秒握手后返回失败，`get-state` 返回 `device offline`。
 - 重新运行当前 harness 会在首个身份 `getprop` 前置检查 fail-fast（exit `1`），未进入构建、安装或业务链路；finally 输出 `cleanup_ok=True` 且 10 项清理状态均为 `True`。
-- ZeroTier 接口本身为 `Up/Connected`；Windows 在该网卡上的目标系统邻居缓存为 `Incomplete`、链路地址为全零，对 `192.168.192.159` 的 Ping 3/3 丢失，说明首因在 redroid 所在外部网络/节点，不是本轮脚本或业务代码。当前会话无权读取 `zerotier-cli` 的 `authtoken.secret`，因此不把邻居缓存状态升级解释为 ZeroTier peer membership；尝试重启本机 ZeroTier 服务因权限不足未执行。
+- ZeroTier 接口本身为 `Up/Connected`；Windows 在该网卡上的目标系统邻居缓存为 `Incomplete`、链路地址为全零，对 `{lan-ip}` 的 Ping 3/3 丢失，说明首因在 redroid 所在外部网络/节点，不是本轮脚本或业务代码。当前会话无权读取 `zerotier-cli` 的 `authtoken.secret`，因此不把邻居缓存状态升级解释为 ZeroTier peer membership；尝试重启本机 ZeroTier 服务因权限不足未执行。
 
 ### 63.2 P2 最小修复与静态 GREEN
 
@@ -2591,12 +2591,12 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 ### 63.3 当前阶段与恢复条件
 
 - 内部 harness P0/P1 仍为 `0`，新增 P2 已收口；5554 环境阻断保持 `BLOCKED_RUNTIME`。
-- 恢复 ZeroTier 对等节点或提供可用的 `192.168.192.159:5554` ADB 服务后，必须重新运行短档与 `-RealisticPerformance`，并取得 UI dump、导出 ffprobe、10 项清理全 True 的新鲜完整日志，才可继续外部验收准备。
+- 恢复 ZeroTier 对等节点或提供可用的 `{lan-ip}:5554` ADB 服务后，必须重新运行短档与 `-RealisticPerformance`，并取得 UI dump、导出 ffprobe、10 项清理全 True 的新鲜完整日志，才可继续外部验收准备。
 
 ## 64. V56 5554 外部节点预检复核（2026-08-05）
 
-- 重新执行 `adb devices -l`、`adb -s 192.168.192.159:5554 get-state`、Ping 与邻居缓存检查，结果为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`）、5554 `get-state` exit `1`、Ping 失败、ZeroTier 网卡目标系统邻居 `Incomplete` 且链路地址全零。
-- 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，在首个 `adb shell getprop ro.hardware` 身份检查处 fail-fast，exit `1`；未进入构建、安装或业务链路，finally 报告 `cleanup_ok=True` 且 10 项清理均为 `True`，因未取得设备资源仅表示空清理成功，不算运行时 GREEN。
+- 重新执行 `adb devices -l`、`adb -s {lan-ip}:5554 get-state`、Ping 与邻居缓存检查，结果为 5554 `offline`、5556 当前 `device not found`（历史曾为 `offline`）、5554 `get-state` exit `1`、Ping 失败、ZeroTier 网卡目标系统邻居 `Incomplete` 且链路地址全零。
+- 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，在首个 `adb shell getprop ro.hardware` 身份检查处 fail-fast，exit `1`；未进入构建、安装或业务链路，finally 报告 `cleanup_ok=True` 且 10 项清理均为 `True`，因未取得设备资源仅表示空清理成功，不算运行时 GREEN。
 - 该轮未产生新的设备运行时 GREEN；项目代码、契约和静态回归状态不变，阶段继续保持 `BLOCKED_RUNTIME`。恢复节点后按 V55 恢复条件重跑短档、现实档、UI dump、导出元数据与 10 项清理。
 
 ## 65. V57 5554 redroid 恢复后的当前源码完整复核（2026-08-05）
@@ -2641,7 +2641,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 ### 66.2 APK 证据
 
 - 使用 JDK 21、本机 Android SDK 和已有 Gradle 缓存构建 `assembleDebug` 成功；APK 为 `8,343,701` bytes，SHA-256=`1A9C1DC6030D4669DD60E7A3FDCF0B3D01E0030D3A5F868AACF73CDC406DE944`。
-- 仅使用需求规定的 `192.168.192.159:5554`：`adb install -r` 成功，冷启动成功，UI hierarchy 显示“登录/后端地址设置”页；测试完成后已 force-stop。5556 未作为验收证据。
+- 仅使用需求规定的 `{lan-ip}:5554`：`adb install -r` 成功，冷启动成功，UI hierarchy 显示“登录/后端地址设置”页；测试完成后已 force-stop。5556 未作为验收证据。
 - `go test -race` 未取得结论：本机 `runtime/cgo` 调用 `D:\Dev\Tools\go\pkg\tool\windows_amd64\cgo.exe` 返回 exit status 2；该工具链阻断不等同于业务失败。
 
 ### 66.3 剩余阻断
@@ -2695,7 +2695,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 - `npx.cmd vitest run web/scripts/browser-smoke-v539.test.mjs --pool=threads --maxWorkers=1`：`31/31` 通过；PowerShell AST `redroid_ps_parse=PASS`；`-ServicePort 0` fail-fast，退出码 `1`。
 - 真实执行自定义端口替代冒烟：
-  `scripts/redroid-smoke-v539.ps1 -Serial 192.168.192.159:5554 -BaseUrl http://192.168.192.24:18080 -HealthUrl http://127.0.0.1:18080 -ServicePort 18080` 退出码 `0`；`server_health_ready=True`、`redroid_service_port=18080`、`redroid_host_tcp_probe_exit=0`、APK 安装/启动/WebView/topActivity、Firefox/X Browser 页面和 `redroid_cleanup_ok=True` 均通过。未提供运行时密码，登录未执行。
+  `scripts/redroid-smoke-v539.ps1 -Serial {lan-ip}:5554 -BaseUrl http://{lan-ip}:18080 -HealthUrl http://127.0.0.1:18080 -ServicePort 18080` 退出码 `0`；`server_health_ready=True`、`redroid_service_port=18080`、`redroid_host_tcp_probe_exit=0`、APK 安装/启动/WebView/topActivity、Firefox/X Browser 页面和 `redroid_cleanup_ok=True` 均通过。未提供运行时密码，登录未执行。
 - 本节仅关闭验收 harness 的本机端口一致性 P2；证据等级仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`。真实 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消和大文件性能、真实账号/合规素材、弱网、P-03/P-04/P-08 真机原始数据及 clean checkout 仍 BLOCKED。
 
 ## 70. V62 登录 UI XML 属性顺序契约收口（2026-08-05）
@@ -2731,7 +2731,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 ### 71.3 GREEN 证据与剩余边界
 
-- `scripts/redroid-native-media-v539.contract.ps1` 输出 `native_media_contract=PASS`；PowerShell AST `native_https_ps_parse=PASS`；当前 `192.168.192.159:5554 get-state=device`。
+- `scripts/redroid-native-media-v539.contract.ps1` 输出 `native_media_contract=PASS`；PowerShell AST `native_https_ps_parse=PASS`；当前 `{lan-ip}:5554 get-state=device`。
 - 未提供运行时测试密码，未执行 native HTTPS 登录—相册—导入—导出完整链路；本次仅关闭本机可证明的清理存在性 P2，不把静态证据升级为真实 HTTPS/实体设备/账号素材 PASS。
 - CodeGraph sync/status 为 `196 files / 3,363 nodes / 8,253 edges`，index up to date；真实可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、授权 NAS/SMB 阻塞取消、大文件性能、真实账号/合规素材、弱网、真机 P-03/P-04/P-08 和 clean checkout 仍 BLOCKED。
 
@@ -2813,7 +2813,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 | `pwsh -NoProfile -File scripts/smb-acceptance-v539.contract.ps1` | `smb_acceptance_contract=PASS`；成功命令、1 秒超时树终止、清理存在性和非法参数 fail-fast 均通过 |
 | PowerShell AST | `smb_powerShell_parse=PASS` |
 | `-ExternalCommandTimeoutSeconds 0` | 退出码 `1`，范围校验先于 SMB 源处理生效 |
-| 当前 SMB 资源预检 | `\\192.168.192.24\smb\test_video.mp4` 可读、`2,122,580` bytes；本次运行环境未提供 `V539_SMB_TEST_PASSWORD`，未执行登录/导入现场链路 |
+| 当前 SMB 资源预检 | `\\{lan-ip}\smb\test_video.mp4` 可读、`2,122,580` bytes；本次运行环境未提供 `V539_SMB_TEST_PASSWORD`，未执行登录/导入现场链路 |
 
 本节只关闭 harness 的本机可靠性 P2。`P1-V539-IMPORT/PERF-1` 仍未闭合：授权真实 NAS/大文件下普通 Windows/SMB `ReadFile`/`Stat` 关闭取消、HTTP 202 排队延迟、基线完成前源变更和异常生命周期仍无现场原始证据。`P1-V539-EXT-1` 及 A–E 外部门禁仍为 `BLOCKED`，包括可信 HTTPS/证书链、实体 Android/鸿蒙与物理触控、真实账号/合规素材、弱网、P-03/P-04/P-08 真机性能和 clean checkout；不能将本机契约或小文件可读性写成完整交付 PASS。
 
@@ -2906,7 +2906,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 - 静态门禁死代码和前端 lint 已按 RED → GREEN 收口；提交 `38d5fa7`（`收口代码质量门禁与前端 lint`）已创建。
 - 当前 APK 为 `android/app/build/outputs/apk/debug/app-debug.apk`，SHA-256=`F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`。
-- APK 仅在 `192.168.192.159:5554` 执行 `adb install -r -d`，结果 `Success`；`com.newdocketcut.app/.MainActivity` 冷启动 `Status: ok`，`topResumedActivity` 正确，UI dump 可见登录/项目入口。
+- APK 仅在 `{lan-ip}:5554` 执行 `adb install -r -d`，结果 `Success`；`com.newdocketcut.app/.MainActivity` 冷启动 `Status: ok`，`topResumedActivity` 正确，UI dump 可见登录/项目入口。
 - 当前 CodeGraph 为 `196 files / 3,371 nodes / 8,278 edges`，`sync` 输出 `Already up to date`，状态为 `index up to date`。
 - 跟踪文件工作区已提交；未跟踪项仅为 `.npm-cache-local/` 和 `docs/test-results-browser-v539/markdownlint-v539-raw.txt`，均未纳入提交。
 
@@ -2924,7 +2924,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 | 验证项 | 当前证据 |
 |---|---|
-| harness | `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554` exit `0` |
+| harness | `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554` exit `0` |
 | 设备身份 | `redroid` / `redroid_x86_64-userdebug`，ADB root，`device` |
 | 当前 APK | `D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0` |
 | 原生登录 | 设备侧临时密码文件/脚本注入，登录 HTTP `200`，finally 清理通过 |
@@ -2947,7 +2947,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 | 验证项 | 当前证据 |
 |---|---|
-| harness | `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554 -RealisticPerformance` exit `0` |
+| harness | `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554 -RealisticPerformance` exit `0` |
 | 输入素材 | 合成 H.264，1920×1080、30fps、60s，`43,456,601` bytes |
 | APK | 当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0` |
 | 业务链路 | 设备侧登录、相册上传、项目导入、源 `ready`、素材 UI、追加片段均通过 |
@@ -3069,7 +3069,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 ### 85.2 APK 测试结论
 
-- 当前工作区 APK 已在 `192.168.192.159:5554` redroid 安装并完成受控原生 HTTPS 登录、项目、相册、导入、素材 UI、追加片段和导出链路；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，可继续做 5554 受控测试。
+- 当前工作区 APK 已在 `{lan-ip}:5554` redroid 安装并完成受控原生 HTTPS 登录、项目、相册、导入、素材 UI、追加片段和导出链路；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`，可继续做 5554 受控测试。
 - 清洁检出的 APK 只证明 debug 构建可重复，尚未安装到设备；应先核对包 hash/安装结果，再执行同一 harness。debug 包不等于 release 签名包。
 - 真实 Android/鸿蒙实体设备、物理触控、可信 HTTPS/CA、真实账号/合规素材、授权 NAS/SMB 大文件取消、弱网、真机 P-03/P-04/P-08 和 release 签名仍为 `BLOCKED`；当前阶段仍是 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
 
@@ -3077,7 +3077,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 ### 86.1 5554 当前源码回归
 
-在提交 `1cc89d1` 后，使用正确的 Java 21 路径 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，脚本 exit `0`：
+在提交 `1cc89d1` 后，使用正确的 Java 21 路径 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 重新执行 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，脚本 exit `0`：
 
 | 验证项 | 结果 |
 |---|---|
@@ -3128,7 +3128,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 
 ### 87.3 边界与当前阶段
 
-本轮关闭的是 web 开发/构建依赖审计项，不增加 APK 功能验收结论。当前 debug APK 仍可在已上线的 `192.168.192.159:5554` redroid 上执行受控测试；发布构建仍只有 unsigned APK，缺少用户 release keystore。实体 Android/鸿蒙与物理触控、可信 HTTPS/CA、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网、真机性能和低磁盘主机环境仍未闭合。
+本轮关闭的是 web 开发/构建依赖审计项，不增加 APK 功能验收结论。当前 debug APK 仍可在已上线的 `{lan-ip}:5554` redroid 上执行受控测试；发布构建仍只有 unsigned APK，缺少用户 release keystore。实体 Android/鸿蒙与物理触控、可信 HTTPS/CA、授权 NAS/SMB 大文件取消、真实账号/合规素材、弱网、真机性能和低磁盘主机环境仍未闭合。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
 
@@ -3139,7 +3139,7 @@ V43 已关闭当前 5554 受控 harness 的项目创建输入竞态，可进入�
 在当前提交 `e29fb29` 后，以 Java 21 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 和 Android SDK `D:\\Dev\\Android\\sdk` 执行：
 
 ```powershell
-pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554
+pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554
 ```
 
 脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。新鲜证据如下：
@@ -3164,15 +3164,15 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 89.1 只读网络证据
 
-对 Tailscale 当前在线对端 `100.97.138.46` 只做连通性检查：
+对 Tailscale 当前在线对端 `{tailscale-ip}` 只做连通性检查：
 
 | 检查 | 结果 |
 |---|---|
 | TCP `445` | 可达；仅证明 SMB 端口可连接。 |
 | TCP `443` | 可达；仅证明 HTTPS 端口可连接。 |
 | TCP `8080` | 不可达。 |
-| `net view \\\\100.97.138.46` | exit `1`，Windows 系统错误 `5 Access is denied`；没有得到共享列表。 |
-| `curl.exe -I https://100.97.138.46/` | exit `1`，Schannel `SEC_E_UNTRUSTED_ROOT`；未使用 `-k`。 |
+| `net view \\\\{tailscale-ip}` | exit `1`，Windows 系统错误 `5 Access is denied`；没有得到共享列表。 |
+| `curl.exe -I https://{tailscale-ip}/` | exit `1`，Schannel `SEC_E_UNTRUSTED_ROOT`；未使用 `-k`。 |
 
 ### 89.2 阻断结论
 
@@ -3184,12 +3184,12 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 90.1 识别证据
 
-在不提交凭据、不修改远端状态的前提下，对 `100.97.138.46` 做只读 HTTP/TLS 识别：
+在不提交凭据、不修改远端状态的前提下，对 `{tailscale-ip}` 做只读 HTTP/TLS 识别：
 
 | 检查 | 结果 |
 |---|---|
-| `https://100.97.138.46/` | HTTP `302`，重定向到 `https://100.97.138.46:5667/`。 |
-| `https://100.97.138.46:5667/` | HTTP `200`；页面标题为“飞牛 fnOS”。 |
+| `https://{tailscale-ip}/` | HTTP `302`，重定向到 `https://{tailscale-ip}:5667/`。 |
+| `https://{tailscale-ip}:5667/` | HTTP `200`；页面标题为“飞牛 fnOS”。 |
 | TLS 证书 | subject=`O=fnOS, CN=fnOS`；issuer 相同；OpenSSL verify code `18`（self-signed）。 |
 
 ### 90.2 异地组网路径证据
@@ -3198,9 +3198,9 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 | 路径 | 当前结果 |
 |---|---|
-| 当前电脑 → `100.97.138.46` | TCP `445`/`443`/`5667` 可达；fnOS 管理页可见。 |
-| 5554 redroid → `100.97.138.46` | 设备侧 `eth0` 路由表存在 `default via 172.27.0.1`，但 `nc` 到 `443`/`445`/`5667` 均超时；桥接网关自身可返回 nginx，尚未证明 redroid 到该 FnOS Tailscale 地址的端到端转发。 |
-| 当前电脑 `192.168.192.24` | 为本机 ZeroTier 地址；已知 `8080` 未监听，不能当作 FnOS 后端地址。 |
+| 当前电脑 → `{tailscale-ip}` | TCP `445`/`443`/`5667` 可达；fnOS 管理页可见。 |
+| 5554 redroid → `{tailscale-ip}` | 设备侧 `eth0` 路由表存在 `default via 172.27.0.1`，但 `nc` 到 `443`/`445`/`5667` 均超时；桥接网关自身可返回 nginx，尚未证明 redroid 到该 FnOS Tailscale 地址的端到端转发。 |
+| 当前电脑 `{lan-ip}` | 为本机 ZeroTier 地址；已知 `8080` 未监听，不能当作 FnOS 后端地址。 |
 
 这不否定异地组网已建立，也不表示 redroid 没有默认路由；当前证据只说明 redroid 容器经宿主桥接网关仍未打通该 FnOS Tailscale 地址，需确认宿主转发/NAT或实际应使用的 FnOS overlay 地址。
 
@@ -3217,7 +3217,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 在提交 `2034afb` 后，以同一 Java 21/Android SDK 环境执行：
 
 ```powershell
-pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554
+pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554
 ```
 
 脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
@@ -3234,7 +3234,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 91.2 路由证据
 
-5554 redroid 的 `ip route show table all` 显示 `default via 172.27.0.1 dev eth0 table eth0`；因此“没有默认路由”不是当前结论。设备侧到 `172.27.0.1` 的 nginx 端口可建立连接，但到 `100.97.138.46` 的 `443`、`445`、`5667` 均在 4–5 秒内超时。当前电脑到同一地址的 TCP 端口和 fnOS 管理页仍可达。
+5554 redroid 的 `ip route show table all` 显示 `default via 172.27.0.1 dev eth0 table eth0`；因此“没有默认路由”不是当前结论。设备侧到 `172.27.0.1` 的 nginx 端口可建立连接，但到 `{tailscale-ip}` 的 `443`、`445`、`5667` 均在 4–5 秒内超时。当前电脑到同一地址的 TCP 端口和 fnOS 管理页仍可达。
 
 结论收窄为：异地组网存在，当前容器到 fnOS Tailscale 地址的宿主转发/NAT或服务地址仍未确认；未修改 redroid、ZeroTier、Tailscale 或飞牛配置。
 
@@ -3244,15 +3244,15 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 92.1 容器到飞牛宿主的直接路径
 
-5554 redroid 通过其默认网关访问 ZeroTier/飞牛宿主地址 `192.168.192.159`：
+5554 redroid 通过其默认网关访问 ZeroTier/飞牛宿主地址 `{lan-ip}`：
 
 | 检查 | 结果 |
 |---|---|
-| `192.168.192.159:80/443/445/5666/5667` | redroid 设备侧 TCP 均可建立。 |
-| `https://192.168.192.159:5667/` | HTTP `200`，页面标题为“飞牛 fnOS”。 |
-| Tailscale 对照页 `https://100.97.138.46:5667/` | HTTP `200`，页面标题同为“飞牛 fnOS”。 |
+| `{lan-ip}:80/443/445/5666/5667` | redroid 设备侧 TCP 均可建立。 |
+| `https://{lan-ip}:5667/` | HTTP `200`，页面标题为“飞牛 fnOS”。 |
+| Tailscale 对照页 `https://{tailscale-ip}:5667/` | HTTP `200`，页面标题同为“飞牛 fnOS”。 |
 | 页面正文对照 | 两地址均为 4598 字节，正文 SHA-256=`5D3A4400D57E99D4D3DF9205BE93B770AF22ACD2009FF6CF27C50988181DF0F`。 |
-| `192.168.192.159:8080` | redroid 与当前电脑侧均未监听。 |
+| `{lan-ip}:8080` | redroid 与当前电脑侧均未监听。 |
 
 因此，异地组网和 redroid→飞牛的 ZeroTier 路径均已证明；不能再将“容器到 fnOS 网络不通”列为阻断。Tailscale 地址在 redroid 容器内不可达属于地址/宿主网络命名空间差异，但存在可用的 ZeroTier 直达地址。
 
@@ -3293,7 +3293,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 在提交 `a7cd0f4` 后，以 Java 21 `D:\\Dev\\microsoft-jdk-21.0.12\\jdk-21.0.12+8` 和 Android SDK `D:\\Dev\\Android\\sdk` 执行：
 
 ```powershell
-pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554
+pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554
 ```
 
 脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
@@ -3308,7 +3308,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 94.2 证据边界与阶段结论
 
-本轮只刷新当前提交后的 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE` 证据，没有把 redroid、受控 HTTPS 代理或测试素材升级为实体 Android/鸿蒙、可信生产 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网或真机性能 PASS。异地组网和 redroid→飞牛 ZeroTier 路径已经确认；飞牛宿主 `192.168.192.159:8080` 仍未监听，`5667` 仍是 fnOS 管理服务，不是项目 API。真实 CA、项目服务部署/实际 API 端口、授权 NAS、实体设备、物理触控、弱网、真机 P-03/P-04/P-08 和 release keystore 继续为外部阻断。
+本轮只刷新当前提交后的 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE` 证据，没有把 redroid、受控 HTTPS 代理或测试素材升级为实体 Android/鸿蒙、可信生产 HTTPS、授权 NAS/SMB、真实账号/合规素材、弱网或真机性能 PASS。异地组网和 redroid→飞牛 ZeroTier 路径已经确认；飞牛宿主 `{lan-ip}:8080` 仍未监听，`5667` 仍是 fnOS 管理服务，不是项目 API。真实 CA、项目服务部署/实际 API 端口、授权 NAS、实体设备、物理触控、弱网、真机 P-03/P-04/P-08 和 release keystore 继续为外部阻断。
 
 当前阶段保持 `READY_FOR_EXTERNAL_ACCEPTANCE_WITH_EXTERNAL_BLOCKERS`，不是 `READY_FOR_DELIVERY`。
 
@@ -3339,14 +3339,14 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 96.1 当前证据
 
-对飞牛 ZeroTier 地址 `192.168.192.159` 只做 TCP/HTTP 只读检查：
+对飞牛 ZeroTier 地址 `{lan-ip}` 只做 TCP/HTTP 只读检查：
 
 | 检查 | 结果 |
 |---|---|
 | TCP `443/445/5666/5667` | 可达 |
 | TCP `3000/5000/8000/8080/8443/8888/9000/9090/10000` | 均未监听 |
-| `http://192.168.192.159:5666/` / `https://192.168.192.159:5667/` | HTTP `200`，返回 fnOS 管理页，不是项目 API |
-| `https://192.168.192.159:5667/api/health` | HTTP `404`，返回 fnOS HTML |
+| `http://{lan-ip}:5666/` / `https://{lan-ip}:5667/` | HTTP `200`，返回 fnOS 管理页，不是项目 API |
+| `https://{lan-ip}:5667/api/health` | HTTP `404`，返回 fnOS HTML |
 | SMB acceptance contract / Android bootstrap / native media contract | 均 exit `0`；bootstrap production CA=`NOT_PROVIDED` |
 
 ### 96.2 阻断结论
@@ -3359,7 +3359,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 97.1 5554 当前源码受控证据
 
-执行 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
+执行 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，脚本 exit `0`，当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`：
 
 | 验证项 | 结果 |
 |---|---|
@@ -3372,7 +3372,7 @@ pwsh -NoProfile -File scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.
 
 ### 97.2 当前运行环境阻断
 
-当前电脑到飞牛 `192.168.192.159` 的 `443/445/5666/5667` 可达，项目常见端口 `3000/5000/8000/8080/8443/8888/9000/9090/10000` 未提供连接；`5666/5667` 仍是 fnOS 管理页。与此同时，Docker CLI 的 `docker version`、`docker context ls`、`docker compose ps --all` 均超时，`127.0.0.1:8080` 由 Docker Desktop 占用但 HTTP 请求超时，当前本机 Docker 运行时不能作为项目服务验收证据。
+当前电脑到飞牛 `{lan-ip}` 的 `443/445/5666/5667` 可达，项目常见端口 `3000/5000/8000/8080/8443/8888/9000/9090/10000` 未提供连接；`5666/5667` 仍是 fnOS 管理页。与此同时，Docker CLI 的 `docker version`、`docker context ls`、`docker compose ps --all` 均超时，`127.0.0.1:8080` 由 Docker Desktop 占用但 HTTP 请求超时，当前本机 Docker 运行时不能作为项目服务验收证据。
 
 该项是本机 Docker Desktop 运行环境阻断，不是应用代码通过；项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。未执行 Docker Desktop 重启、飞牛管理登录、远端写入或 SMB 读取。
 

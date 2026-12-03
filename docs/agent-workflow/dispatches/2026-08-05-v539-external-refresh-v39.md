@@ -28,10 +28,10 @@
 
 - PowerShell AST：`PASS`。
 - `-TimeoutSeconds 0`：fail-fast，退出码 `1`。
-- SMB 只读源：`\\192.168.192.24\smb\test_video.mp4`，`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`，H.264 1280x720/30fps、AAC、90s。
+- SMB 只读源：`\\{lan-ip}\smb\test_video.mp4`，`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`，H.264 1280x720/30fps、AAC、90s。
 - 隔离导入：登录 HTTP `200`，导入 HTTP `202`，请求延迟观测为 `19–26ms`（最新 26ms），最终 `ready`，临时目录清理成功。
 - 5554 直接冷启动：ADB `device`、Android 13、`com.newdocketcut.app/.MainActivity` 前台，WebView 标题“手机视频编辑器”，项目/新建首屏可见。
-- 现场端口：`192.168.192.24` 的 `445` 可达；`8080`/`443` 与 `100.126.76.54` 的 `8080`/`443` 在短探测内无应用响应。
+- 现场端口：`{lan-ip}` 的 `445` 可达；`8080`/`443` 与 `{tailscale-ip}` 的 `8080`/`443` 在短探测内无应用响应。
 
 ## 独立复核
 

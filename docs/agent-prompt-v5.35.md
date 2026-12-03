@@ -3,7 +3,7 @@
 > **Supersedes**: `docs/agent-prompt-v5.34.md`（v5.34 已完成）
 > **基线 HEAD**: `d3d9cc2`（v5.34.1）
 > **工作流**: `codex-engineering-workflows` / `code-review-bugfix`（主工作流，6 阶段）
-> **参考文件**: `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+> **参考文件**: `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 > **需求文档**: `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V11
 
 ---

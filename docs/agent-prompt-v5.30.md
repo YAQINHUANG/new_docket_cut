@@ -12,11 +12,11 @@
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md`
-3. `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\feature-addition.md`（**主工作流**）
-4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
-5. `C:\Users\huang\.claude\skills\frontend-ui-engineering\SKILL.md`（UI 工程最佳实践）
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md`
+3. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\feature-addition.md`（**主工作流**）
+4. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
+5. `C:\Users\{user}\.claude\skills\frontend-ui-engineering\SKILL.md`（UI 工程最佳实践）
 6. 方法论：`docs/superpowers/audit-checklist.md`
 7. 基线：`AGENTS.md` V123 / `CHANGELOG.md` `[v5.29]` / `docs/review-v5.29-report.md`
 8. 规划参考：`docs/superpowers/specs/2026-07-22-v5.28-next-phase.md` §3 方向 E

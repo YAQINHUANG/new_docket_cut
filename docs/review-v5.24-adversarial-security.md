@@ -59,7 +59,7 @@
 
 ### §3.1 P2-SEC-1 — panic 日志截断修复审查 ✅ 修复正确
 
-- **位置**：[`internal/api/api.go:5975-5982`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5975-L5982)
+- **位置**：[`internal/api/api.go:5975-5982`]({repo}/internal/api/api.go#L5975-L5982)
 - **事实**：v5.23 P2-SEC-1 登记的「既有 panic 日志未截断」问题已在 v5.24 修复：
 
   ```go
@@ -84,7 +84,7 @@
 
 ### §3.2 P2-CORR-2 — marshal 失败分支 shutdownCtx 检查审查 ✅ 修复正确，但发现 P2-SEC-3 残留风险
 
-- **位置**：[`internal/api/api.go:6037-6048`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6037-L6048)
+- **位置**：[`internal/api/api.go:6037-6048`]({repo}/internal/api/api.go#L6037-L6048)
 - **事实**：v5.23 P2-CORR-2 登记的「marshal 失败路径缺 shutdownCtx 检查（与其他 3 处路径不一致）」已在 v5.24 修复：
 
   ```go
@@ -111,7 +111,7 @@
 
 ### §3.3 P2-TC-COV-2 — st.Close() 后 UpdateAIPlanResult 测试审查 ✅ 测试安全，无副作用泄漏
 
-- **位置**：[`internal/api/ai_plan_async_test.go:716-789`](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L716-L789)（`TestPanicPathUpdateAIPlanResultErrorLogged`）
+- **位置**：[`internal/api/ai_plan_async_test.go:716-789`]({repo}/internal/api/ai_plan_async_test.go#L716-L789)（`TestPanicPathUpdateAIPlanResultErrorLogged`）
 - **事实**：测试策略——mockLLMClient delay=100ms + panicMsg，POST 后立即关闭 st（不调 BeginShutdown），让 goroutine 进入 defer recover() 路径，调用 UpdateAIPlanResult 失败（db 已关，sql.ErrConnDone），验证日志含 "UpdateAIPlanResult failed after panic"。
 - **安全审查**：
   1. **st.Close() 后调用 UpdateAIPlanResult 安全性**：`database/sql` 处理已关连接返回 `sql.ErrConnDone` error，**不触发 panic**。`defer recover()` 兜底保护即使二次 panic 也不会击穿 goroutine 边界。测试设计安全。
@@ -130,7 +130,7 @@
 
 ### §3.4 verify_no_test_helpers_in_prod.sh — Shell 脚本安全审查 ✅ 无注入风险，发现 P2-SHELL-1 兼容性问题
 
-- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_in_prod.sh)（全文件 52 行）
+- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh`]({repo}/scripts/verify_no_test_helpers_in_prod.sh)（全文件 52 行）
 - **事实**：脚本流程——`set -euo pipefail` 启用严格模式 → `mktemp -t videoeditor_prod_XXXXXX` 创建临时二进制路径 → `go build -o "$TMP_BIN" ./cmd/server` 构建生产二进制 → `go tool nm "$TMP_BIN" | grep -E 'DBExecForTest|DBQueryRowForTest'` 扫描符号 → `trap 'rm -f "$TMP_BIN"' EXIT` 清理临时文件。
 - **安全审查**：
   1. **命令注入审查**：
@@ -181,7 +181,7 @@
 
 ### P2-SEC-3 — marshal 失败路径 merr.Error() 未截断，与 panic/LLM 错误路径截断不一致
 
-- **位置**：[`internal/api/api.go:6045`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6045)
+- **位置**：[`internal/api/api.go:6045`]({repo}/internal/api/api.go#L6045)
 - **关联修复**：P2-CORR-2（本轮新增 shutdownCtx 检查时未顺手补截断）
 - **事实**：
   - P2-CORR-2 新增 shutdownCtx 检查后，marshal 失败路径调用：
@@ -255,7 +255,7 @@
 
 ### P2-SHELL-1 — verify_no_test_helpers_in_prod.sh mktemp -t 跨平台兼容性 + trap 信号覆盖不全
 
-- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh:27-28`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_in_prod.sh#L27-L28)
+- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh:27-28`]({repo}/scripts/verify_no_test_helpers_in_prod.sh#L27-L28)
 - **事实**：
   1. **mktemp -t 跨平台兼容性**：
      - `TMP_BIN="$(mktemp -t videoeditor_prod_XXXXXX)"`
@@ -291,7 +291,7 @@
 
 #### P2-LOG-1 — UpdateAIPlanResult 错误日志（uerr）未截断
 
-- **位置**：[`internal/api/api.go:5998, 6025, 6046, 6051`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5998)
+- **位置**：[`internal/api/api.go:5998, 6025, 6046, 6051`]({repo}/internal/api/api.go#L5998)
 - **引入版本**：v5.21 P2-NEW-2（line 5998 第一处），v5.24 P2-CORR-2 沿用模式（line 6046）
 - **事实**：4 处 `log.Printf("... UpdateAIPlanResult failed ...: %v", planID, uerr)` 输出 `uerr` 不截断。`uerr` 是 `database/sql` 包装的 SQLite error，通常 < 200 字符。
 - **影响**：
@@ -367,7 +367,7 @@
 ### §6.1 P2-SEC-1 panic 日志截断验证
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/api/... -run TestPanicPathLastErrorTruncation -short -v
 # 期望：PASS，断言 len(plan.LastError) <= 514
 ```
@@ -375,7 +375,7 @@ go test -tags test ./internal/api/... -run TestPanicPathLastErrorTruncation -sho
 ### §6.2 P2-CORR-2 marshal 失败路径验证
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/api/... -run TestMarshalFailureWritesFailedStatus -short -v
 # 期望：PASS，断言 plan.Status == "failed" + last_error 含 "marshal plan output: " + "NaN"
 ```
@@ -383,7 +383,7 @@ go test -tags test ./internal/api/... -run TestMarshalFailureWritesFailedStatus 
 ### §6.3 P2-TC-COV-2 uerr 分支日志验证
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/api/... -run TestPanicPathUpdateAIPlanResultErrorLogged -short -v
 # 期望：PASS，断言日志含 "UpdateAIPlanResult failed after panic" + "planID=" + panic 消息
 ```
@@ -391,7 +391,7 @@ go test -tags test ./internal/api/... -run TestPanicPathUpdateAIPlanResultErrorL
 ### §6.4 P2-TC-COV-3 SEC-22-1 主动守卫脚本验证
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 bash scripts/verify_no_test_helpers_in_prod.sh
 # 期望：exit 0，输出 "OK: no test helpers (DBExecForTest/DBQueryRowForTest) in production binary"
 
@@ -406,7 +406,7 @@ bash scripts/verify_no_test_helpers_in_prod.sh
 ```bash
 # 修复前：理论场景，无实际触发路径
 # 修复后（v5.25）：新增 TestMarshalFailureLastErrorTruncation 测试
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/api/... -run TestMarshalFailureLastErrorTruncation -short -v
 # 期望：PASS，断言 len(plan.LastError) <= 514
 ```

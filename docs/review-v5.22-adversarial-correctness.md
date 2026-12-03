@@ -20,7 +20,7 @@
 
 ### 2.1 P2-4 — CleanupOldAIPlans 分批日志（V113 已实施）✅
 
-- **位置**：[internal/store/store.go:2151-2183](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2151-L2183)
+- **位置**：[internal/store/store.go:2151-2183]({repo}/internal/store/store.go#L2151-L2183)
 - **审核结论**：✅ 实施正确，三种场景日志齐全：
   1. **批次失败**：`log.Printf("CleanupOldAIPlans: batch %d failed (deleted so far=%d): %v", i+1, totalDeleted, err)`（行 2168）— 含批次号 + 已删除累计数 + 错误，运维可定位失败批次。
   2. **完成**：`log.Printf("CleanupOldAIPlans: completed in %d batches, deleted=%d", iterationsUsed, totalDeleted)`（行 2181）— 含实际批次数 + 总删除数。
@@ -31,7 +31,7 @@
 
 ### 2.2 P2-7 — TestRefreshSessionLockSkippedForUnauthorizedProject（V113 已补测试）✅
 
-- **位置**：[internal/api/ai_plan_status_endpoint_test.go:191-229](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_status_endpoint_test.go#L191-L229)
+- **位置**：[internal/api/ai_plan_status_endpoint_test.go:191-229]({repo}/internal/api/ai_plan_status_endpoint_test.go#L191-L229)
 - **审核结论**：✅ 测试断言强度足够，真实验证「无权限时 refreshSessionLock 不被调用」：
   1. **强断言**：`if fakeLocker.refreshCount > 0 { t.Fatalf(...) }`（行 225）— `refreshCount` 为 `int32` 计数器，`> 0` 等价于「至少调用一次」，反向即「必须恰好 0 次」。比 `toHaveBeenCalled` 更强。
   2. **真实场景**：使用 `pid=999999`（不存在项目）+ `planID` 属于其他项目，触发 `projectBelongsToUser` 返回 404 → handler 提前 return（api.go:6108-6111），不会执行到 `refreshSessionLock`（api.go:6113）。
@@ -40,7 +40,7 @@
 
 ### 2.3 P2-8 — aiPlanWg.Done() panic 兜底（V113 评估）✅
 
-- **位置**：[internal/api/api.go:5957-5963](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5957-L5963)
+- **位置**：[internal/api/api.go:5957-5963]({repo}/internal/api/api.go#L5957-L5963)
 - **审核结论**：✅ V113 评估正确，「defer 在 panic 时会执行」成立：
   - `goAIPlanGeneration` 内 `defer s.aiPlanWg.Done()` 在外层 goroutine。
   - `runAIPlanGeneration` 内 `defer func() { if r := recover(); r != nil { ... } }()` 是第一个 defer。
@@ -52,7 +52,7 @@
 
 ### 2.4 P2-3 — aiPlanWg.Wait 与 shutdownCtx 取消顺序（V114 评估）✅
 
-- **位置**：[internal/api/api.go:530-548](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L530-L548)（`WaitBackgroundTimeout`）+ [api.go:5972-6035](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5972-L6035)（`runAIPlanGeneration`）
+- **位置**：[internal/api/api.go:530-548]({repo}/internal/api/api.go#L530-L548)（`WaitBackgroundTimeout`）+ [api.go:5972-6035]({repo}/internal/api/api.go#L5972-L6035)（`runAIPlanGeneration`）
 - **审核结论**：✅ V114 评估成立，「V112 WaitBackgroundTimeout 已显式同步」：
   - `WaitBackgroundTimeout(d)` 并行 wait `bgWG` + `aiPlanWg`，超时 `d` 后日志并返回。
   - `runAIPlanGeneration` 在三处检查 `shutdownCtx.Err() != nil` 跳过 `UpdateAIPlanResult`：
@@ -64,7 +64,7 @@
 
 ### 2.5 P2-TC-3 — TestPanicPathLastErrorTruncation ✅
 
-- **位置**：[internal/api/ai_plan_async_test.go:266-341](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L266-L341)
+- **位置**：[internal/api/ai_plan_async_test.go:266-341]({repo}/internal/api/ai_plan_async_test.go#L266-L341)
 - **审核结论**：✅ 真实触发 panic 并验证 500 字符截断：
   1. **真实 panic**：`mockLLMClient{panicMsg: strings.Repeat("A", 600)}` → `GeneratePlan` 内 `panic(m.panicMsg)`，触发 `runAIPlanGeneration` 的 `defer recover()`。
   2. **截断验证**（4 重断言）：
@@ -77,7 +77,7 @@
 
 ### 2.6 P2-TC-4 — TestPanicDuringShutdownSkipsDBWrite ✅
 
-- **位置**：[internal/api/ai_plan_shutdown_test.go:208-276](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_shutdown_test.go#L208-L276)
+- **位置**：[internal/api/ai_plan_shutdown_test.go:208-276]({repo}/internal/api/ai_plan_shutdown_test.go#L208-L276)
 - **审核结论**：✅ 真实构造「shutdown 期间 panic」场景：
   1. **mockLLMClient 新字段 `panicOnCtxDone`**（api_test.go:1699）：`ctx.Done()` 触发时 `panic(m.panicMsg)` 而非返回 `ctx.Err()`，模拟 shutdown 期间 LLM 内部清理资源触发 nil 解引用。
   2. **场景构造**：
@@ -93,7 +93,7 @@
 
 ### 2.7 P2-TC-2 — TestCleanupOldAIPlansMaxIterations ✅
 
-- **位置**：[internal/api/ai_plan_cleanup_test.go:194-241](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go#L194-L241)
+- **位置**：[internal/api/ai_plan_cleanup_test.go:194-241]({repo}/internal/api/ai_plan_cleanup_test.go#L194-L241)
 - **审核结论**：✅ 真实构造 10010 条记录验证上限：
   1. **数据量**：10010 条过期 failed 记录（`created_at='2020-01-01 00:00:00'`），批量事务加速（`BEGIN` ... 10010 次 `INSERT` ... `COMMIT`）。
   2. **核心断言**：
@@ -105,7 +105,7 @@
 
 ### 2.8 NEW-1 — V4-42~V4-53 历史段重命名 ✅
 
-- **位置**：[docs/superpowers/plans/README.md:62-77](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/plans/README.md#L62-L77)
+- **位置**：[docs/superpowers/plans/README.md:62-77]({repo}/docs/superpowers/plans/README.md#L62-L77)
 - **审核结论**：✅ 重命名干净，无遗漏历史引用导致断链：
   1. **重命名范围**：历史段（v4.5-v5.6 持续审查，已归档）12 个条目从 `V42` ~ `V53` 改为 `V4-42` ~ `V4-53`。
   2. **分隔标题**：`### 历史路线图（v4.5-v5.6 持续审查，已归档）`（行 62）+ 注释说明「与上方 V42-V53（v5.14-v5.21 段）不冲突」（行 64）。
@@ -118,23 +118,23 @@
 
 ### 2.9 NEW-5 — PERF-5 文档行号准确性 ✅
 
-- **位置**：[docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md)
+- **位置**：[docs/perf/abortcontroller-cpu-benchmark.md]({repo}/docs/perf/abortcontroller-cpu-benchmark.md)
 - **审核结论**：✅ v5.21 PERF-7 改造行号全部准确：
 
   | 文档描述 | 实际行号 | 准确性 |
   |----------|----------|--------|
-  | `aiPlanAbortRef` 声明（§1.2 引用 `EditorPage.tsx:92`） | [EditorPage.tsx:92](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L92) | ✅ 准确 |
-  | 重新点击 abort 旧轮询（§1.2 引用 `EditorPage.tsx:1144-1146`） | [EditorPage.tsx:1144-1146](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1144-L1146) | ✅ 准确 |
-  | `signal.addEventListener("abort")`（§1.2 引用 `EditorPage.tsx:1158-1161`） | [EditorPage.tsx:1158-1161](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1158-L1161) | ✅ 准确 |
-  | unmount 清理 abort（§1.2 引用 `EditorPage.tsx:1267-1270`） | [EditorPage.tsx:1267-1270](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1267-L1270) | ✅ 准确 |
-  | §6 引用 `EditorPage.tsx:91-92` | [EditorPage.tsx:91-92](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L91-L92)（注释 + 声明） | ✅ 准确 |
+  | `aiPlanAbortRef` 声明（§1.2 引用 `EditorPage.tsx:92`） | [EditorPage.tsx:92]({repo}/web/src/EditorPage.tsx#L92) | ✅ 准确 |
+  | 重新点击 abort 旧轮询（§1.2 引用 `EditorPage.tsx:1144-1146`） | [EditorPage.tsx:1144-1146]({repo}/web/src/EditorPage.tsx#L1144-L1146) | ✅ 准确 |
+  | `signal.addEventListener("abort")`（§1.2 引用 `EditorPage.tsx:1158-1161`） | [EditorPage.tsx:1158-1161]({repo}/web/src/EditorPage.tsx#L1158-L1161) | ✅ 准确 |
+  | unmount 清理 abort（§1.2 引用 `EditorPage.tsx:1267-1270`） | [EditorPage.tsx:1267-1270]({repo}/web/src/EditorPage.tsx#L1267-L1270) | ✅ 准确 |
+  | §6 引用 `EditorPage.tsx:91-92` | [EditorPage.tsx:91-92]({repo}/web/src/EditorPage.tsx#L91-L92)（注释 + 声明） | ✅ 准确 |
 
 - **理论分析**：v5.20 setTimeout 最坏 2000ms 清理 vs v5.21 AbortController < 3ms，改善 ~666x，逻辑自洽（基于浏览器原生 abort 事件同步 dispatch 语义）。
 - **诚实标注**：§3.4 明确「未实测原因」+「定性结论明确，定量数据需实测」，未夸大结论。
 
 ### 2.10 TC-5 — vi.useFakeTimers({ now: startNow }) 改造 ✅
 
-- **位置**：[web/src/EditorPage.test.tsx:748-779](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L748-L779)
+- **位置**：[web/src/EditorPage.test.tsx:748-779]({repo}/web/src/EditorPage.test.tsx#L748-L779)
 - **审核结论**：✅ 改造降低 flaky 风险，未引入新 flaky：
   1. **改造前 flaky 来源**：原实现仅靠 `advanceTimersByTimeAsync` 推进 fake timer，但 `Date.now()` 与 fake timer 不一定同步（取决于 vitest 版本与配置），若代码引入 `performance.now()` 或其他时间源可能失配。
   2. **改造后确定性**：
@@ -156,7 +156,7 @@
 
 ### P2-NEW-1 — CleanupOldAIPlans 「reached maxIterations」日志边界场景误导性
 
-- **位置**：[internal/store/store.go:2177-2182](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2177-L2182)
+- **位置**：[internal/store/store.go:2177-2182]({repo}/internal/store/store.go#L2177-L2182)
 - **问题**：日志判断条件 `if iterationsUsed == maxIterations` 仅检查「循环跑满 100 次」，未检查「最后一次 `n` 是否为 0」。当数据库恰好有 10000 条待删除记录时：
   - 迭代 0-99 每次删除 100 条，totalDeleted=10000，最后一次 `n=100`（不为 0，不 break）。
   - 循环因 `i < maxIterations` 退出，`iterationsUsed == maxIterations` 为 true。
@@ -182,7 +182,7 @@
 
 ### P2-NEW-2 — runAIPlanGeneration panic 路径忽略 UpdateAIPlanResult 错误（错误处理不一致）
 
-- **位置**：[internal/api/api.go:5988](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5988)
+- **位置**：[internal/api/api.go:5988]({repo}/internal/api/api.go#L5988)
 - **问题**：panic 路径使用 `_ = s.d.Store.UpdateAIPlanResult(planID, "", "failed", panicMsg)` 忽略返回错误，与同类错误路径行为不一致：
 
   | 路径 | 位置 | 错误处理 |

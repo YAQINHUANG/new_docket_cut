@@ -102,7 +102,7 @@
 
 ### §4.1 P2-SEC-3 merr 截断审查 ✅ 修复正确
 
-- **位置**：[`internal/api/api.go:6051-6057`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6051-L6057)
+- **位置**：[`internal/api/api.go:6051-6057`]({repo}/internal/api/api.go#L6051-L6057)
 - **事实**：v5.24 登记的「marshal 失败路径 `merr.Error()` 未截断」已在 v5.25 闭合：
 
   ```go
@@ -124,7 +124,7 @@
 
 ### §4.2 P2-LOG-1 uerr 截断审查 ✅ 修复正确
 
-- **位置**：[`internal/api/api.go:6006, 6031, 6056, 6062`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6006)
+- **位置**：[`internal/api/api.go:6006, 6031, 6056, 6062`]({repo}/internal/api/api.go#L6006)
 - **事实**：v5.24 登记的「4 处 `UpdateAIPlanResult` uerr 日志未截断」已在 v5.25 闭合。4 处统一改为：
 
   ```go
@@ -148,7 +148,7 @@
 
 ### §4.3 P2-SHELL-1 shell 兼容性审查 ✅ 修复正确
 
-- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh:26-32`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_in_prod.sh#L26-L32)
+- **位置**：[`scripts/verify_no_test_helpers_in_prod.sh:26-32`]({repo}/scripts/verify_no_test_helpers_in_prod.sh#L26-L32)
 - **事实**：v5.24 登记的「`mktemp -t` 跨平台兼容性 + trap 信号覆盖不全」已在 v5.25 闭合：
 
   ```bash
@@ -196,7 +196,7 @@
 
 ### §4.4 truncateForLog helper 安全性审查 ✅ 实现安全
 
-- **位置**：[`internal/api/api.go:5965-5974`](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5965-L5974)
+- **位置**：[`internal/api/api.go:5965-5974`]({repo}/internal/api/api.go#L5965-L5974)
 - **事实**：v5.25 新增 helper 统一 4 处错误路径截断逻辑：
 
   ```go
@@ -248,7 +248,7 @@
 
 ### §4.5 verify_no_test_helpers_selftest.sh 安全性审查 ✅ 总体安全，发现 2 项 P2 defer
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh)（全文件 77 行）
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh`]({repo}/scripts/verify_no_test_helpers_selftest.sh)（全文件 77 行）
 - **事实**：脚本流程——
   1. 备份 `internal/store/store_test_helpers.go` 到 `mktemp` 临时文件
   2. `tail -n +2` 删除首行（`//go:build test`）模拟泄漏
@@ -369,7 +369,7 @@
 
 #### P2-CORR-NEW-1 — selftest.sh `tail -n +2` 假设首行是 `//go:build test`
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:44`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh#L44)
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:44`]({repo}/scripts/verify_no_test_helpers_selftest.sh#L44)
 - **事实**：`tail -n +2 "$BACKUP_FILE" > "$HELPERS_FILE"` 跳过第一行，假设第一行是 `//go:build test`。
 - **当前成立**：`internal/store/store_test_helpers.go:1` 确认是 `//go:build test`。
 - **未来风险**：若加 license header / 文档块，首行变化会导致 `tail -n +2` 误删错行（不是 build tag 行）。此时 `verify_no_test_helpers_in_prod.sh` 仍 exit 1（test helpers 仍在），selftest 步骤 4 恢复后 verify 仍 exit 0——属「假阴性」（selftest 通过但未真正测试删除 build tag 的场景）。
@@ -381,7 +381,7 @@
 
 #### P2-CORR-NEW-2 — selftest.sh cleanup() 未检测 `cp` 失败
 
-- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:30-35`](file:///e:/Qin/ai/new_docket_cut/scripts/verify_no_test_helpers_selftest.sh#L30-L35)
+- **位置**：[`scripts/verify_no_test_helpers_selftest.sh:30-35`]({repo}/scripts/verify_no_test_helpers_selftest.sh#L30-L35)
 - **事实**：`cleanup` 函数 `cp "$BACKUP_FILE" "$HELPERS_FILE"` 恢复，未检查 `cp` 退出码。若 `cp` 失败（磁盘满 / 权限问题 / 备份文件损坏），源文件停留在 `tail -n +2` 修改后的泄漏状态。
 - **fail-safe 评估**：泄漏状态被 `verify_no_test_helpers_in_prod.sh` 二次兜底——开发者下次运行 verify 脚本时会 exit 1，发现源文件异常。
 - **影响**：低。属防御性深度缺失，被 verify 脚本兜底。

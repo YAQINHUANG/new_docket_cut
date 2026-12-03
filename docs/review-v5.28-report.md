@@ -152,7 +152,7 @@ v5.28 完成 v5.27 收尾 4 项 P2 闭合 + tag v2.1 执行 + 下一阶段功能
 ```text
 $ git show v2.1 --no-patch
 tag v2.1
-Tagger: YAQINHUANG <806714894@qq.com>
+Tagger: YAQINHUANG <{email}>
 
 v2.1: AI 计划异步任务化 + 7 轮 5 维度对抗审核加固
 ...

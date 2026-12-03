@@ -94,7 +94,7 @@
 
 ### 4.1 P2-DOC-1（P2）— CHANGELOG.md 缺 [v5.24] 条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\CHANGELOG.md:10`
+- **代码位置**：`{repo}\CHANGELOG.md:10`
 - **事实**：
   - `CHANGELOG.md:10` 最新条目为 `## [v5.23] - 2026-07-21`，无 `## [v5.24]` 条目。
   - v5.24 阶段 1-2 已完成的改动（P2-SEC-1 panic 日志截断 / P2-CORR-2 marshal 失败 shutdownCtx 检查 / P2-TC-COV-2/5/6/7/9/10 测试补全 / PERF-P2-4 vite.config.ts 实测基准注释 / vitest-singlefork-benchmark.md 新增 / test:stress 脚本 + verify_no_test_helpers_in_prod.sh）未在 CHANGELOG 留痕。
@@ -110,7 +110,7 @@
 
 ### 4.2 P2-DOC-2（P2）— AGENTS.md / CLAUDE.md 缺 V117 修订历史条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\AGENTS.md:94`（V116 是最新条目）+ `e:\Qin\ai\new_docket_cut\CLAUDE.md:111`（V116 是最新条目）
+- **代码位置**：`{repo}\AGENTS.md:94`（V116 是最新条目）+ `{repo}\CLAUDE.md:111`（V116 是最新条目）
 - **事实**：
   - `AGENTS.md` 修订历史最新条目为 `V116 (2026-07-21): v5.23 ...`（行 94），无 V117 v5.24 条目。
   - `CLAUDE.md` 修订历史最新条目为 `V116 (2026-07-21): v5.23 ...`（行 111），无 V117 v5.24 条目。
@@ -122,7 +122,7 @@
 
 ### 4.3 P2-DOC-3（P2）— docs/superpowers/plans/README.md 缺 V56 v5.24 路线图条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\superpowers\plans\README.md:8`
+- **代码位置**：`{repo}\docs\superpowers\plans\README.md:8`
 - **事实**：路线图修订历史最新条目为 `V55 (2026-07-21): v5.23 ...`（行 8），无 V56 v5.24 条目。
 - **影响**：v5.24 改动未在路线图留痕。
 - **备注**：任务说明明确指出「v5.24 阶段 6 才同步」，故本阶段缺失属预期。
@@ -131,7 +131,7 @@
 
 ### 4.4 P2-DOC-4（P2）— PWA sw.js CACHE_NAME 未升级 v5.24（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\web\public\sw.js:14` + `e:\Qin\ai\new_docket_cut\web\src\pwa.test.ts:108`
+- **代码位置**：`{repo}\web\public\sw.js:14` + `{repo}\web\src\pwa.test.ts:108`
 - **事实**：
   - `sw.js:14` 仍为 `const CACHE_NAME = 'v5.23-pwa-20260721';`，未升级为 `v5.24-pwa-`。
   - `pwa.test.ts:108` `allowedPrefixes` 数组首位仍为 `"v5.23-pwa-"`，未追加 `"v5.24-pwa-"`。
@@ -149,7 +149,7 @@
 
 ### 4.5 P2-DOC-5（P2）— ai_plan_shutdown_test.go:280 注释行号轻微偏差
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_shutdown_test.go:280`
+- **代码位置**：`{repo}\internal\api\ai_plan_shutdown_test.go:280`
 - **事实**：
   - 行 280 注释：`// TestMarshalFailureWritesFailedStatus v5.24 P2-CORR-2 正向测试：`
   - 行 280 注释续行：`// 验证 marshal 失败路径（api.go:6029-6034）在 shutdownCtx 未取消时正确写入 status='failed'。`
@@ -169,7 +169,7 @@
 
 ### 4.6 P2-DOC-6（P2）— ai_plan_shutdown_test.go:371 注释行号引用错误
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\internal\api\ai_plan_shutdown_test.go:371`
+- **代码位置**：`{repo}\internal\api\ai_plan_shutdown_test.go:371`
 - **事实**：
   - 行 371 注释：`// 核心断言 2：last_error 应含 "marshal plan output" 前缀（与 api.go:6031 一致）`
   - 实际 `api.go`：
@@ -185,7 +185,7 @@
 
 ### 4.7 P2-DOC-7（P2）— vitest-singlefork-benchmark.md §2.3 时间分解合计不一致
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\vitest-singlefork-benchmark.md:42-49`
+- **代码位置**：`{repo}\docs\perf\vitest-singlefork-benchmark.md:42-49`
 - **事实**：
   - §2.2 实测结果（行 37）：`Duration 108.11s (transform 1.75s, setup 5.29s, import 5.48s, tests 31.06s, environment 57.83s)`
   - §2.3 时间分解表（行 42-49）列出 5 项：
@@ -208,7 +208,7 @@
 
 #### 4.8.1 既有基线-1（P2）— abortcontroller-cpu-benchmark.md §3.4 软不一致（v5.23 遗留）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md:111`
+- **代码位置**：`{repo}\docs\perf\abortcontroller-cpu-benchmark.md:111`
 - **事实**：
   - v5.23 V5.23-DOC-2 修订了 §2.3（行 66）+ §4.1（行 122）的改善倍数 `~666x` → `~733x` + v5.20 上限「最长 2s」→「最长 2000ms + 50-200ms fetch 回调（≈ 2200ms）」。
   - §3.4 实测限制（行 111-112）仍为：
@@ -299,6 +299,6 @@ v5.24 阶段 1-2 改动 11 个文件中：
 
 **审核时间**：2026-07-21
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.24-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.24-adversarial-docs-ui-drift.md`
 
 问题计数**：**0 P0 / 0 P1 / 7 P2 + 1 既有基线问题

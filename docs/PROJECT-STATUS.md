@@ -70,7 +70,7 @@
 | 产品 | 手机端远程视频编辑器，面向 NAS/远程部署与移动端操作。 |
 | 基线分支 | `main`，SHA `8a901dd41e254419456c2b8a85e4a1f8e669f840`，Tree `208a6267d0f7dcdbd9352baec87eb671a7db9859`。 |
 | 累计候选分支 | `codex/issue-undo-noop-transform-history-v1`，HEAD/upstream `c0d3f8b5f5d6e3bdd2f998010f32e354da42ed29`，Tree `e2174c0ed47dcde4fe8aa68ae02dfee101d915f2`，领先 main 9 个提交。 |
-| 当前工作树 | 候选目录 `D:/Dev/new_docket_cut-issue-undo-noop-v1`；源码与测试含未提交 WIP，不能把 HEAD/远端 Tree 当成本轮源码 Tree。主目录 `E:/Qin/ai/new_docket_cut` 保持 clean。 |
+| 当前工作树 | 候选目录 `D:/Dev/new_docket_cut-issue-undo-noop-v1`；源码与测试含未提交 WIP，不能把 HEAD/远端 Tree 当成本轮源码 Tree。主目录 `{repo}` 保持 clean。 |
 | 治理来源 | `GOVERNANCE_SOURCE_BRANCH = main`；当前读取的治理内容在 main 与候选之间一致。 |
 | 远程事实源 | `origin`：`https://github.com/YAQINHUANG/new_docket_cut.git`。 |
 | CodeGraph | 主目录历史索引为 205 个文件、3676 个节点、10663 条边；候选 10 月 11 日记录为 219 个文件、3922 个节点、12582 条边。10 月 13 日最终 sync/status 为 220 个文件、3936 个节点、12555 条边、12.35 MB，`Already up to date`、无待同步项；日志 `.ai/first-frame-20261011/resumed-20261013-codegraph-final.log`。 |
@@ -269,7 +269,7 @@ C10 资源准入为 PASS，但仅授权诊断；后续环境预检因 raw DPR `0
 
 ### 2026-10-25 P9 F4/F5 受控执行完成
 
-冻结 `p9-execution-freeze-v5`（绑定）+ `v6`（修订，独立审核 GO）下，P9 F4/F5 全部 8 用例于受控设备 192.168.3.65:5554 执行 PASS（run10，2026-10-25 02:12–02:13 +08）：F4 多源缩略图/双指缩放/单指横移/缺失源404 + F5 冷A释放/冷B取消/暖B释放/暖B取消。交付会话因模型服务繁忙于 00:36:44 中断，由监控轮次按无人值守合同接续完成；两处冻结库修订（orientation 解析设备格式、SCRIPT_ID_INVALID 收窄到活跃 registration）经 36/36 离线复测并记入 snapshot-v4。证据等级 CONTROLLED_DEVICE_WEBVIEW，不等同实体设备或生产 HTTPS；PINCH 缩放未见尺度级变化（仅布局重算）已如实记录。CA 262228e6.0 已按授权（仅 5554、测后移除）清除，nginx v2/reverse/forward 已收尾，代理文件恢复核验 200。详见[P9 F4/F5 执行报告](reports/2026-10-25-p9-f4f5-execution-report.md)。候选、最终 B、RC、正式首帧与网页复审状态不变，未创建。
+冻结 `p9-execution-freeze-v5`（绑定）+ `v6`（修订，独立审核 GO）下，P9 F4/F5 全部 8 用例于受控设备 {lan-ip}:5554 执行 PASS（run10，2026-10-25 02:12–02:13 +08）：F4 多源缩略图/双指缩放/单指横移/缺失源404 + F5 冷A释放/冷B取消/暖B释放/暖B取消。交付会话因模型服务繁忙于 00:36:44 中断，由监控轮次按无人值守合同接续完成；两处冻结库修订（orientation 解析设备格式、SCRIPT_ID_INVALID 收窄到活跃 registration）经 36/36 离线复测并记入 snapshot-v4。证据等级 CONTROLLED_DEVICE_WEBVIEW，不等同实体设备或生产 HTTPS；PINCH 缩放未见尺度级变化（仅布局重算）已如实记录。CA 262228e6.0 已按授权（仅 5554、测后移除）清除，nginx v2/reverse/forward 已收尾，代理文件恢复核验 200。详见[P9 F4/F5 执行报告](reports/2026-10-25-p9-f4f5-execution-report.md)。候选、最终 B、RC、正式首帧与网页复审状态不变，未创建。
 
 ## 9. 后续工作入口
 

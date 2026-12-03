@@ -359,6 +359,6 @@ P2-V29-DOC-1：pwa.test.ts `currentVersion` 与 sw.js CACHE_NAME 隐式耦合
 
 **审核时间**：2026-07-23
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.29-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.29-adversarial-docs-ui-drift.md`
 
 **问题计数**：**0 P0 / 0 P1 / 1 P2**（P2-V29-DOC-1：pwa.test.ts currentVersion 隐式耦合，defer），不阻塞 v5.29 tag

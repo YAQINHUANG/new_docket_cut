@@ -336,6 +336,6 @@ v5.27 文档/UI 一致性维度本轮 4 个文件改动审核结果：
 
 **审核时间**：2026-07-22
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.27-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.27-adversarial-docs-ui-drift.md`
 
 **问题计数**：**0 P0 / 0 P1 / 0 P2**（v5.26 2 项 P2-DOC-NEW 已在 v5.26 阶段 10 就地修复；本轮无新发现文档/UI 一致性问题），不阻塞 v5.27 tag

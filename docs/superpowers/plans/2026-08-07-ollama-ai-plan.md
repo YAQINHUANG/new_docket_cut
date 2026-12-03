@@ -9,7 +9,7 @@
 - V5 (2026-08-07): 自审发现移动端 AI 控件被固定预览区压缩，按 RED→GREEN 将 AI/属性/移动 Tab 预览高度收敛到 `20vh`；5551 仅完成控件滚动可达性诊断，指定 5554 仍未上线。
 - V6 (2026-08-07): 对抗性自审发现视觉描述请求遗漏 `stream=false`，真实 Ollama 默认 NDJSON 会破坏单 JSON 解析；按 RED→GREEN 补测试并修复，计划与视觉请求均显式非流式。
 - V7 (2026-08-07): 对抗性自审发现离线时 AI 计划按钮仍可点击；按 RED→GREEN 将 `!online` 纳入按钮禁用状态并补前端回归，避免误触发写操作。
-- V8 (2026-08-07): 5554 `192.168.192.159:5554` 已上线；按 RED→GREEN 将紧凑 Tab 的 Timeline 从 60px 收敛到 30px，真实 UI dump 证明 AI 计划按钮完整可见并能进入“生成中...”。当前 Ollama 返回合法空计划，非空计划查看/应用仍保留为独立证据缺口。
+- V8 (2026-08-07): 5554 `{lan-ip}:5554` 已上线；按 RED→GREEN 将紧凑 Tab 的 Timeline 从 60px 收敛到 30px，真实 UI dump 证明 AI 计划按钮完整可见并能进入“生成中...”。当前 Ollama 返回合法空计划，非空计划查看/应用仍保留为独立证据缺口。
 - V9 (2026-08-07): 对抗性复核发现 30px Timeline 沿用默认片段 top/height 公式会出现负高度；补回归测试并将紧凑绘制区域改为非负几何，前端全量回归为 `43/901`。
 - V10 (2026-08-07): 5554 重新触发计划 9；服务端最终返回 `pending` 和合法空计划，但 Ollama GPU 推理超过 180 秒。将模型耗时/输出边界单独记录，Redroid 非空计划查看/应用仍未关闭。
 - V11 (2026-08-07): 复测纠正状态解读：计划 10 在 2 秒内从 `generating` 进入 `pending`，计划直请求约 0.8 秒；视觉直请求约 11.9 秒。Ollama 服务无超时故障，非空计划缺口转为输入信息和模型保守输出问题。
@@ -361,7 +361,7 @@ staticcheck -tags test ./...
 - [x] **Step 2：前端门禁**
 
 ~~~powershell
-Set-Location E:\Qin\ai\new_docket_cut\web
+Set-Location {repo}\web
 npx vitest run
 npx tsc -b
 npm run build
@@ -379,7 +379,7 @@ login → 创建临时项目 → POST ai-plans/generate 得到 202 → status �
 
 - [x] **Step 5：Redroid PWA**
 
-使用 192.168.192.159:5554 既有 PWA 冒烟入口，确认生成中、完成查看和应用；记录 exit code、APK hash、序列号和 API status。证据只标记 Redroid/PWA，不替代 iOS/实体触控验收。
+使用 {lan-ip}:5554 既有 PWA 冒烟入口，确认生成中、完成查看和应用；记录 exit code、APK hash、序列号和 API status。证据只标记 Redroid/PWA，不替代 iOS/实体触控验收。
 
 - [x] 5554 已加载最新 PWA；紧凑 Timeline 高度为 30px，UI dump 显示“生成 AI 计划”按钮完整可见。
 - [x] 点击按钮后 UI 真实进入“生成中...”，服务端创建计划并返回 `pending`。
@@ -423,7 +423,7 @@ git status --short
 
 - Ollama 视觉描述默认流式返回 NDJSON，单对象解析会失败；已补 `stream=false` 请求契约和实现。
 - 移动端 AI/属性/移动 Tab 的固定预览区曾遮挡底部控件；已收敛到 `20vh`，Timeline 再收敛到 30px，并将离线 AI 计划入口设为禁用。
-- 以上修复均先 RED 后 GREEN；新增回退提示长度契约后，指定 `192.168.192.159:5554` 已取得非空计划查看、接受和 API `applied` 证据。
+- 以上修复均先 RED 后 GREEN；新增回退提示长度契约后，指定 `{lan-ip}:5554` 已取得非空计划查看、接受和 API `applied` 证据。
 
 ### 需求覆盖
 

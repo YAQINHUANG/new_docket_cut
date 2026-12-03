@@ -58,7 +58,7 @@ func TestExportUsesClipFrameFPS(t *testing.T) {
 
 - [ ] **Step 2: 运行测试确认通过（验证换算逻辑正确）**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/api/ -run TestExportUsesClipFrameFPS -v`
+Run: `cd {repo}; go test ./internal/api/ -run TestExportUsesClipFrameFPS -v`
 Expected: PASS
 
 - [ ] **Step 3: 修改导出 handler 使用 cl.FrameFPS**
@@ -81,13 +81,13 @@ Expected: PASS
 
 - [ ] **Step 4: 运行全部 Go 测试确认无回归**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/api/api.go internal/api/api_test.go
 git commit -m "fix: 导出优先使用 clip.FrameFPS 换算帧号，保证 relink 后时长正确"
 ```
@@ -138,13 +138,13 @@ Files:
 
 - [ ] **Step 4: 修复 F-10 相关描述（如有）**
 
-Run: `cd e:\Qin\ai\new_docket_cut; Select-String -Path "docs\superpowers\specs\*.md" -Pattern "帧权威|项目帧"`
+Run: `cd {repo}; Select-String -Path "docs\superpowers\specs\*.md" -Pattern "帧权威|项目帧"`
 Expected: 无输出（全部已修复）
 
 - [ ] **Step 5: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md
 git commit -m "docs: 修复需求文档术语 — 帧权威→时间权威(V2 秒基准遗留)"
 ```
@@ -168,7 +168,7 @@ Files:
 - [ ] **Step 2: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add AGENTS.md
 git commit -m "docs: AGENTS.md V7 修订记录"
 ```
@@ -179,15 +179,15 @@ git commit -m "docs: AGENTS.md V7 修订记录"
 
 - [ ] **Step 1: 运行全部 Go 测试**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 2: 运行全部前端测试**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run`
+Run: `cd {repo}\web; npx vitest run`
 Expected: 全部 PASS
 
 - [ ] **Step 3: TypeScript 类型检查**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx tsc -b`
+Run: `cd {repo}\web; npx tsc -b`
 Expected: 无错误

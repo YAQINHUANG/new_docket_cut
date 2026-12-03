@@ -1,6 +1,6 @@
 # Agent 任务：new_docket_cut v5.29 — v5.28 P2 defer 收尾 + 5 维度对抗审核 + 真机测试
 
-工作区：`E:\Qin\ai\new_docket_cut`
+工作区：`{repo}`
 语言：中文注释 / 中文用户文案 / 中文 commit message
 **agent-workflow**：先读 `using-agent-skills`，再启用 **`codex-engineering-workflows`** → 主工作流 **`code-review-bugfix`**（6 阶段）
 Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `composer-2.5-fast` / `inherit`。
@@ -9,10 +9,10 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `compose
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md`
-3. `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（**主工作流**）
-4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md`
+3. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（**主工作流**）
+4. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
 5. 方法论：`docs/superpowers/audit-checklist.md`
 6. 基线：`AGENTS.md` V122 / `CHANGELOG.md` `[v5.28.1]` / `docs/review-v5.28.1-report.md`
 7. defer 清单（**以分维度报告为准**）：

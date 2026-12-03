@@ -25,10 +25,10 @@ v5.20（commit `803803e`，AGENTS V111）将 `generateAIPlanHandler` 改为异�
 
 v5.21 PERF-7（commit `70bc2db`，AGENTS V112）将 `setTimeout` 包装在 `AbortController` 内：
 
-- 新增 `aiPlanAbortRef = useRef<AbortController | null>(null)`（[EditorPage.tsx:92](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L92)）
-- 重新点击「生成」时先 `aiPlanAbortRef.current.abort()` 取消旧轮询（[EditorPage.tsx:1144-1146](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1144-L1146)）
-- `setTimeout(r, 2000)` 内嵌 `abortCtrl.signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true })`（[EditorPage.tsx:1158-1161](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1158-L1161)）
-- unmount useEffect 清理时立即 `abort()` + 置 null（[EditorPage.tsx:1267-1270](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L1267-L1270)）
+- 新增 `aiPlanAbortRef = useRef<AbortController | null>(null)`（[EditorPage.tsx:92]({repo}/web/src/EditorPage.tsx#L92)）
+- 重新点击「生成」时先 `aiPlanAbortRef.current.abort()` 取消旧轮询（[EditorPage.tsx:1144-1146]({repo}/web/src/EditorPage.tsx#L1144-L1146)）
+- `setTimeout(r, 2000)` 内嵌 `abortCtrl.signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true })`（[EditorPage.tsx:1158-1161]({repo}/web/src/EditorPage.tsx#L1158-L1161)）
+- unmount useEffect 清理时立即 `abort()` + 置 null（[EditorPage.tsx:1267-1270]({repo}/web/src/EditorPage.tsx#L1267-L1270)）
 - `fetch` 通过 `getAIPlanLightweightStatus(projectId, handle.id, abortCtrl.signal)` 传递 signal，abort 时浏览器立即取消网络请求
 
 **v5.21 unmount 路径**：useEffect 清理立即触发 `abortCtrl.abort()` → `signal.addEventListener("abort")` 同步触发 `clearTimeout(t) + r()` → `await` 立即返回 → `while` 循环检查 `aiMountedRef.current === false` 退出。整个过程同步完成，无 2s 等待，无后续 fetch 发起。
@@ -149,8 +149,8 @@ v5.21 PERF-7 改造将 unmount 后的清理时间从「最长 ~2.2s（2000ms set
 
 ## 6. 相关链接
 
-- v5.21 PERF-7 改动：[EditorPage.tsx:91-92, 1144-1148, 1158-1161, 1267-1270](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx#L91-L92)
-- v5.21 PERF-7 测试：[EditorPage.test.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx)（PERF-7 测试块「unmount 立即 abort 当前 sleep（不等 2s 完成）」）
-- v5.21 主报告：[docs/review-v5.21-report.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-report.md) §3.2 跨维度去重 PERF-7
-- v5.21 性能维度报告：[docs/review-v5.21-adversarial-performance.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-performance.md) §3 PERF-5 defer 详情
-- v5.20 规格：[docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md)
+- v5.21 PERF-7 改动：[EditorPage.tsx:91-92, 1144-1148, 1158-1161, 1267-1270]({repo}/web/src/EditorPage.tsx#L91-L92)
+- v5.21 PERF-7 测试：[EditorPage.test.tsx]({repo}/web/src/EditorPage.test.tsx)（PERF-7 测试块「unmount 立即 abort 当前 sleep（不等 2s 完成）」）
+- v5.21 主报告：[docs/review-v5.21-report.md]({repo}/docs/review-v5.21-report.md) §3.2 跨维度去重 PERF-7
+- v5.21 性能维度报告：[docs/review-v5.21-adversarial-performance.md]({repo}/docs/review-v5.21-adversarial-performance.md) §3 PERF-5 defer 详情
+- v5.20 规格：[docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md]({repo}/docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md)

@@ -24,7 +24,7 @@
 
 ## 2. 代码对抗性审核
 
-### `handlePasteCrossProject` 空 hash 回退（[EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx)）
+### `handlePasteCrossProject` 空 hash 回退（[EditorPage.tsx]({repo}/web/src/EditorPage.tsx)）
 
 ```ts
 const resolvedHash =

@@ -41,7 +41,7 @@
 | 机型 | 用户手机（iPhone 14 / 华为鸿蒙 4.0 / Android） | 至少 1 台，覆盖 P-07 机型任选其一 |
 | 浏览器 | Chrome 最新稳定版（移动端） | 支持 Chrome DevTools 远程调试 |
 | 调试方式 | Chrome DevTools 远程调试（USB/WiFi） | iOS Safari 也可用 Safari Web Inspector |
-| 服务地址 | Tailscale `http://100.126.76.54:8080` | 或局域网 `http://192.168.192.24:8080` |
+| 服务地址 | Tailscale `http://{tailscale-ip}:8080` | 或局域网 `http://{lan-ip}:8080` |
 | 项目 ID | 20（benchmark） | source id=35, clip id=1065 |
 | 测试素材 | test-1080p.mp4（60s 1080p） | v1.0 基线同素材 |
 | 测试日期 | 待用户填写 | |
@@ -55,7 +55,7 @@
 1. 手机开启"开发者选项" → 启用"USB 调试"
 2. USB 连接电脑，手机弹窗确认"允许 USB 调试"
 3. 电脑 Chrome 打开 `chrome://inspect/#devices`
-4. 手机 Chrome 打开 `http://100.126.76.54:8080`
+4. 手机 Chrome 打开 `http://{tailscale-ip}:8080`
 5. 在电脑 Chrome `chrome://inspect` 页面找到手机设备，点击 "inspect"
 
 #### iOS（Safari）
@@ -114,7 +114,7 @@
 
 **目标**：用 dev 模式内置计数器直观对比静态层/动态层渲染次数
 
-1. 访问 `http://100.126.76.54:8080`（开发模式，非 production build）
+1. 访问 `http://{tailscale-ip}:8080`（开发模式，非 production build）
 2. 打开 Console，观察 Timeline 渲染计数器输出（`static:N dynamic:N`）
 3. 执行交互并记录计数：
    - **初始加载**：static=1 dynamic=1
@@ -137,7 +137,7 @@
 
 **注意**：真机环境通过 Tailscale 访问，可能存在额外网络延迟。若 p95 > 300ms：
 
-- 先检查 Tailscale 延迟（`ping 100.126.76.54`）
+- 先检查 Tailscale 延迟（`ping {tailscale-ip}`）
 - 若 Tailscale 延迟 < 50ms 且 p95 > 300ms → 记录为真机退化
 - 若 Tailscale 延迟 > 100ms → 标注"网络延迟主导"，非后端性能问题
 - 若 p95 > 300ms 且 Tailscale 延迟 < 50ms（确认非网络问题）→ 记录退化数据（p50/p95/p99 + 测试时间）→ 触发后端 P-03 优化（缩小缩略图分辨率/增加 frame 缓存/预加载相邻帧）→ 阻塞 v2.2 发布直至修复

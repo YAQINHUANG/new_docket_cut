@@ -25,7 +25,7 @@
 
 ## 构建步骤
 
-> 所有命令在项目根目录 `e:\Qin\ai\new_docket_cut` 执行，**非 `web/` 子目录**。
+> 所有命令在项目根目录 `{repo}` 执行，**非 `web/` 子目录**。
 
 1. 构建前端：`cd web && npm run build && cd ..`
 2. 运行工程 bootstrap：`pwsh -NoProfile -File scripts/bootstrap-android-v539.ps1`（缺少 ignored `android/` 时自动执行 `cap add android`，复制 main/debug 安全模板，归一化 Manifest 并执行 `cap sync android`）

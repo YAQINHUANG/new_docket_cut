@@ -6,7 +6,7 @@
   复核既有 WIP、清理剩余阻断项并完成全量验证。
 
 > **执行角色:** 独立开发 Agent
-> **仓库:** `E:\Qin\ai\new_docket_cut`
+> **仓库:** `{repo}`
 > **基线 HEAD:** `b4f41f8`
 > **主工作流:** `codex-engineering-workflows` / `code-review-bugfix`
 > **开发方法:** 系统化调试 + TDD RED → GREEN → REFACTOR

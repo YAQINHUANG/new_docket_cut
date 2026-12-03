@@ -20,11 +20,11 @@
 
 必读 Skills：
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md`
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md`
 3. `docs/superpowers/audit-checklist.md`（**主工作流**：5 步执行流程 + 4 维度 checklist + P0 分级策略）
-4. `C:\Users\huang\.claude\skills\doubt-driven-development\SKILL.md`（证伪基调，对抗性审核核心心态）
-5. `C:\Users\huang\.claude\skills\code-review-and-quality\SKILL.md`
+4. `C:\Users\{user}\.claude\skills\doubt-driven-development\SKILL.md`（证伪基调，对抗性审核核心心态）
+5. `C:\Users\{user}\.claude\skills\code-review-and-quality\SKILL.md`
 
 基线文件（必读）：
 

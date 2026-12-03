@@ -8,7 +8,7 @@
     "go_server_command": "go run ./cmd/server",
     "go_server_log_marker": "listening on :8080",
     "smoke_script": "web/scripts/browser-smoke-v536.mjs",
-    "chromium_path": "D:\\Users\\huang\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe",
+    "chromium_path": "D:\\Users\\{user}\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe",
     "chromium_headless": true,
     "frontend_build": "web/dist/index.html pre-built (13 assets in web/dist/assets); no rebuild needed",
     "independence_evidence": "Independent PowerShell Invoke-WebRequest CSP nonce probe produced 3 nonces (qMRIX6f5z+gYOYgxeUohhA==, QQGljtslubfs8qi2taRIsA==, i+e2cB76FC1Uk9swdARmMg==) that differ from BOTH the stale report (Lq1AzRSty3Mnrn8WLqMOlg==) AND the freshly re-run smoke script (DOCDG2hVH9oP1dFK/EAfRA==, 7mtVsv36fNQb7GJCMMJKxA==, BwAAO9UZsvA7ESyo2fFHZg==, I/M/WW6e8/za4twQooKmnQ==). This proves the verification made its own fresh HTTP requests.",

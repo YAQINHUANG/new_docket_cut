@@ -3,7 +3,7 @@
 - **版本**：v5.24
 - **创建时间**：2026-07-21
 - **关联登记**：`docs/review-v5.23-adversarial-performance.md` PERF-P2-4
-- **关联代码**：[`web/vite.config.ts`](file:///e:/Qin/ai/new_docket_cut/web/vite.config.ts) `fileParallelism: false`
+- **关联代码**：[`web/vite.config.ts`]({repo}/web/vite.config.ts) `fileParallelism: false`
 
 ---
 

@@ -14,7 +14,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 设备 | `192.168.3.65:5554`，Android 13，WebView 调试通道 `webview_devtools_remote_17494` |
+| 设备 | `{lan-ip}:5554`，Android 13，WebView 调试通道 `webview_devtools_remote_17494` |
 | 产品进程 | pid 17494，uid 10095（`FIXED.uid` 一致），renderer pid 17521 |
 | 窗口身份 | AccessibilityWindowInfo id 30（taskId 146 匹配，`dumpsys accessibility` 解析） |
 | 屏幕 | 720x1350，rotation 0；WebView 屏幕区域 (0,48)-(720,1254)（mAppBounds 实测 + innerHeight×dpr 自洽） |
@@ -66,4 +66,4 @@
 
 ## 8. 证据等级边界
 
-本轮全部证据为 CONTROLLED_DEVICE_WEBVIEW（受控 192.168.3.65:5554 Android13 WebView + 受控 HTTPS + 注入手势 `ANDROID_INSTRUMENTATION_INJECTION`）。不等同实体设备触控、真实 NAS、可信生产 HTTPS 或正式发布。手势为注入事件（is_trusted=true 是 WebView 属性，非物理手指证明）。正式首帧性能范围（formal-first-frame 系列）另行归档，本报告不覆盖。
+本轮全部证据为 CONTROLLED_DEVICE_WEBVIEW（受控 {lan-ip}:5554 Android13 WebView + 受控 HTTPS + 注入手势 `ANDROID_INSTRUMENTATION_INJECTION`）。不等同实体设备触控、真实 NAS、可信生产 HTTPS 或正式发布。手势为注入事件（is_trusted=true 是 WebView 属性，非物理手指证明）。正式首帧性能范围（formal-first-frame 系列）另行归档，本报告不覆盖。

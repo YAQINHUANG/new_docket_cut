@@ -4,7 +4,7 @@
 - 审核版本：v5.19（HEAD 26561bc，基于 v5.18）
 - 审核维度：正确性（依据 `docs/superpowers/audit-checklist.md` §2.2 七项 checklist）
 - 审核员：对抗性代码审核员（GLM-5.2）
-- 工作区：`E:\Qin\ai\new_docket_cut`
+- 工作区：`{repo}`
 
 ---
 
@@ -68,13 +68,13 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport）：defer recover 内同时调用 `UpdateSourceProxy(src.ID, "", 0, "failed")` + `pubProgress(pid, src.ID, "import", "failed")`，DB 与 WS 对称
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:886-890`（probe 失败）：`UpdateSourceProxy("failed")` + `pubProgress("probe", "failed")`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1424-1430`（export ensureDir 失败）：`UpdateExport(rec.ID, "", "failed")` + `setExport(failed)` + `pubExportProgress("failed")`，三路对称
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1491-1498`（export goroutine panic）：defer recover 内 `finalizeExportState("failed", ExportErrPanic)` + `pubExportProgress("failed")`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1556-1579`（export 终态分支）：done/cancelled/failed 三态均走 `finalizeExportState`，统一入口
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1180-1202`（classifyExportErr）：所有错误类型返回 (code, message) 二元组，调用方一致使用
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:900-905`、`937-939`、`951-953`（processImport 内 ensureDir 失败）：仅 log.Printf 不阻断，但后续步骤会因路径无效而失败，最终被 defer recover 兜底标记 "failed"
+- `{repo}\internal\api\api.go:866-876`（processImport）：defer recover 内同时调用 `UpdateSourceProxy(src.ID, "", 0, "failed")` + `pubProgress(pid, src.ID, "import", "failed")`，DB 与 WS 对称
+- `{repo}\internal\api\api.go:886-890`（probe 失败）：`UpdateSourceProxy("failed")` + `pubProgress("probe", "failed")`
+- `{repo}\internal\api\api.go:1424-1430`（export ensureDir 失败）：`UpdateExport(rec.ID, "", "failed")` + `setExport(failed)` + `pubExportProgress("failed")`，三路对称
+- `{repo}\internal\api\api.go:1491-1498`（export goroutine panic）：defer recover 内 `finalizeExportState("failed", ExportErrPanic)` + `pubExportProgress("failed")`
+- `{repo}\internal\api\api.go:1556-1579`（export 终态分支）：done/cancelled/failed 三态均走 `finalizeExportState`，统一入口
+- `{repo}\internal\api\api.go:1180-1202`（classifyExportErr）：所有错误类型返回 (code, message) 二元组，调用方一致使用
+- `{repo}\internal\api\api.go:900-905`、`937-939`、`951-953`（processImport 内 ensureDir 失败）：仅 log.Printf 不阻断，但后续步骤会因路径无效而失败，最终被 defer recover 兜底标记 "failed"
 
 ### 2.2 孤儿状态 ✅ 通过
 
@@ -82,11 +82,11 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1418-1422`（CreateExport 后失败）：CreateExport 创建 running 记录，若 ensureDir 失败 → L1425 `UpdateExport(rec.ID, "", "failed")`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1491-1498`（export goroutine panic）：`finalizeExportState` 内部 L1984 `UpdateExportResult` 写入终态
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport panic）：`UpdateSourceProxy("failed")` 标记 source 不再 pending
-- `E:\Qin\ai\new_docket_cut\internal\store\store.go:1002-1017`（RecoverStaleStatus）：启动时扫描 status='running' 的 exports，标记为 `interrupted`（v5.15 P-07 新增错误码），防止崩溃后孤儿状态
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1960-1987`（finalizeExportState）：即使 ExportID guard 跳过内存更新，DB 仍更新（L1984），保留终态供历史查询
+- `{repo}\internal\api\api.go:1418-1422`（CreateExport 后失败）：CreateExport 创建 running 记录，若 ensureDir 失败 → L1425 `UpdateExport(rec.ID, "", "failed")`
+- `{repo}\internal\api\api.go:1491-1498`（export goroutine panic）：`finalizeExportState` 内部 L1984 `UpdateExportResult` 写入终态
+- `{repo}\internal\api\api.go:866-876`（processImport panic）：`UpdateSourceProxy("failed")` 标记 source 不再 pending
+- `{repo}\internal\store\store.go:1002-1017`（RecoverStaleStatus）：启动时扫描 status='running' 的 exports，标记为 `interrupted`（v5.15 P-07 新增错误码），防止崩溃后孤儿状态
+- `{repo}\internal\api\api.go:1960-1987`（finalizeExportState）：即使 ExportID guard 跳过内存更新，DB 仍更新（L1984），保留终态供历史查询
 
 ### 2.3 竞态 ⚠️ 通过（含 1 个 P1 发现）
 
@@ -94,17 +94,17 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:145-149`：`exportMu sync.Mutex` 保护 `exportCancelChs` 与 `exportCmds` 两个 map
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1458-1460`（goroutine 启动注册 cancelCh）：`exportMu.Lock()` → `exportCancelChs[rec.ID] = cancelCh` → `Unlock()`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1479-1482`（goroutine 退出清理）：defer 内 `exportMu.Lock()` → `delete(exportCancelChs, thisExportID)` → `delete(exportCmds, thisExportID)` → `Unlock()`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1593-1597`（cancelExportByID 读取 map）：`exportMu.Lock()` → 读取 ch 和 cmd → `Unlock()`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1960-1987`（finalizeExportState ExportID guard）：`cur.ExportID != expectedExportID` 时跳过内存更新，防旧 goroutine 覆盖新导出状态
-- `E:\Qin\ai\new_docket_cut\internal\store\store.go:1253-1257`（WithLock）：`s.mu.Lock()` 串行化所有 DB 写入
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1207-1214`（exportTerminalOutcome）：纯函数无共享状态，无竞态
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:18-19`（patternCache）：`patternCacheMu sync.Mutex` 保护全局 map
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:94-114`（AnalyzeActionPatterns）：`patternCacheMu.Lock()` → 读取/写入 → `Unlock()`
-- `E:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx:100`（exportingRef）：前端 ref 同步守卫防双击触发双导出
-- `E:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx:104`（exportCancelRef）：防双击取消按钮
+- `{repo}\internal\api\api.go:145-149`：`exportMu sync.Mutex` 保护 `exportCancelChs` 与 `exportCmds` 两个 map
+- `{repo}\internal\api\api.go:1458-1460`（goroutine 启动注册 cancelCh）：`exportMu.Lock()` → `exportCancelChs[rec.ID] = cancelCh` → `Unlock()`
+- `{repo}\internal\api\api.go:1479-1482`（goroutine 退出清理）：defer 内 `exportMu.Lock()` → `delete(exportCancelChs, thisExportID)` → `delete(exportCmds, thisExportID)` → `Unlock()`
+- `{repo}\internal\api\api.go:1593-1597`（cancelExportByID 读取 map）：`exportMu.Lock()` → 读取 ch 和 cmd → `Unlock()`
+- `{repo}\internal\api\api.go:1960-1987`（finalizeExportState ExportID guard）：`cur.ExportID != expectedExportID` 时跳过内存更新，防旧 goroutine 覆盖新导出状态
+- `{repo}\internal\store\store.go:1253-1257`（WithLock）：`s.mu.Lock()` 串行化所有 DB 写入
+- `{repo}\internal\api\api.go:1207-1214`（exportTerminalOutcome）：纯函数无共享状态，无竞态
+- `{repo}\internal\ai\ai.go:18-19`（patternCache）：`patternCacheMu sync.Mutex` 保护全局 map
+- `{repo}\internal\ai\ai.go:94-114`（AnalyzeActionPatterns）：`patternCacheMu.Lock()` → 读取/写入 → `Unlock()`
+- `{repo}\web\src\ExportPage.tsx:100`（exportingRef）：前端 ref 同步守卫防双击触发双导出
+- `{repo}\web\src\ExportPage.tsx:104`（exportCancelRef）：防双击取消按钮
 
 ### 2.4 边界条件 ✅ 通过
 
@@ -112,26 +112,26 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:51-57`（clipDurationSec）：`fps <= 0` 回退 30，避免除零
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:60-68`（normalizeRotation）：rotation 归一化到 0/90/180/270
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:71-79`（scaleBucket）：缩放档位分类，边界值归入相邻档
-- `E:\Qin\ai\new_docket_cut\internal\ai\ai.go:142-144`（speed <=0 回退 1.0）
-- `E:\Qin\ai\new_docket_cut\internal\media\export.go:322-358`（interpolateSortedKeyframes）：
+- `{repo}\internal\ai\ai.go:51-57`（clipDurationSec）：`fps <= 0` 回退 30，避免除零
+- `{repo}\internal\ai\ai.go:60-68`（normalizeRotation）：rotation 归一化到 0/90/180/270
+- `{repo}\internal\ai\ai.go:71-79`（scaleBucket）：缩放档位分类，边界值归入相邻档
+- `{repo}\internal\ai\ai.go:142-144`（speed <=0 回退 1.0）
+- `{repo}\internal\media\export.go:322-358`（interpolateSortedKeyframes）：
   - L323-325：`len(kfs) == 0` 返回 (0, false)
   - L326-328：`len(kfs) == 1` 返回唯一值
   - L329-334：`t <= 首帧` / `t >= 末帧` 边界返回
   - L341-343：`denom == 0` 返回前一个值，防除零
-- `E:\Qin\ai\new_docket_cut\internal\media\export.go:376`（GenerateSendcmdFiles）：`cmdDir == "" || fps <= 0` 拒绝执行
-- `E:\Qin\ai\new_docket_cut\internal\timeline\frame.go`（SecondsToFrames/FramesToSeconds）：`fps <= 0` 返回 0 防御
-- `E:\Qin\ai\new_docket_cut\internal\timeline\transform.go`（Timecode）：`fps <= 0` 回退 30
-- `E:\Qin\ai\new_docket_cut\web\src\keyframeMath.ts:19`（interpolateSorted）：`dt <= 0` 返回前一个值
-- `E:\Qin\ai\new_docket_cut\web\src\timelineMath.ts:7`（pinchZoom）：`dist0 <= 0` 防御
-- `E:\Qin\ai\new_docket_cut\web\src\timelineMath.ts:19`（thumbSlots）：`fps <= 0` 回退 30
-- `E:\Qin\ai\new_docket_cut\web\src\timelineMath.ts:116-123`（snapSec）：返回 {value, snapped} 标志
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5608-5612`（keyframeValueRange）：brightness -1~1，contrast/saturation 0~3 范围校验
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go`（validateKeyframeValue）：拒绝 NaN/Infinity（从 v5.19 安全审核引用）
-- `E:\Qin\ai\new_docket_cut\web\src\ActionSummaryPanel.tsx:303`：`Number.isFinite(adoption.rate) ? adoption.rate : 0` 防 NaN
-- `E:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx:242`（noteProgressUpdate）：`typeof p !== "number" || !Number.isFinite(p)` 防御
+- `{repo}\internal\media\export.go:376`（GenerateSendcmdFiles）：`cmdDir == "" || fps <= 0` 拒绝执行
+- `{repo}\internal\timeline\frame.go`（SecondsToFrames/FramesToSeconds）：`fps <= 0` 返回 0 防御
+- `{repo}\internal\timeline\transform.go`（Timecode）：`fps <= 0` 回退 30
+- `{repo}\web\src\keyframeMath.ts:19`（interpolateSorted）：`dt <= 0` 返回前一个值
+- `{repo}\web\src\timelineMath.ts:7`（pinchZoom）：`dist0 <= 0` 防御
+- `{repo}\web\src\timelineMath.ts:19`（thumbSlots）：`fps <= 0` 回退 30
+- `{repo}\web\src\timelineMath.ts:116-123`（snapSec）：返回 {value, snapped} 标志
+- `{repo}\internal\api\api.go:5608-5612`（keyframeValueRange）：brightness -1~1，contrast/saturation 0~3 范围校验
+- `{repo}\internal\api\api.go`（validateKeyframeValue）：拒绝 NaN/Infinity（从 v5.19 安全审核引用）
+- `{repo}\web\src\ActionSummaryPanel.tsx:303`：`Number.isFinite(adoption.rate) ? adoption.rate : 0` 防 NaN
+- `{repo}\web\src\ExportPage.tsx:242`（noteProgressUpdate）：`typeof p !== "number" || !Number.isFinite(p)` 防御
 
 ### 2.5 跨平台 ✅ 通过
 
@@ -139,12 +139,12 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1423`（export out 路径）：`filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1431`（cmdDir 路径）：`filepath.Join(s.d.DataDir, "sendcmd", ...)`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1424`（ensureDir）：`filepath.Dir(out)` 跨平台取目录
-- `E:\Qin\ai\new_docket_cut\internal\api\helpers.go:21-23`（startsWithDotDot）：使用 `os.PathSeparator` 而非硬编码 `/`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1619-1622`（terminateFFmpegCmd）：注释明确「Unix: SIGTERM → 3s → SIGKILL；Windows: 直接 Kill()」，区分平台信号语义
-- `E:\Qin\ai\new_docket_cut\internal\media\export.go:437`（os.OpenFile）：`0o644` 权限位跨平台兼容（Windows 忽略权限位）
+- `{repo}\internal\api\api.go:1423`（export out 路径）：`filepath.Join(s.d.DataDir, "export", strconv.FormatInt(rec.ID, 10)+".mp4")`
+- `{repo}\internal\api\api.go:1431`（cmdDir 路径）：`filepath.Join(s.d.DataDir, "sendcmd", ...)`
+- `{repo}\internal\api\api.go:1424`（ensureDir）：`filepath.Dir(out)` 跨平台取目录
+- `{repo}\internal\api\helpers.go:21-23`（startsWithDotDot）：使用 `os.PathSeparator` 而非硬编码 `/`
+- `{repo}\internal\api\api.go:1619-1622`（terminateFFmpegCmd）：注释明确「Unix: SIGTERM → 3s → SIGKILL；Windows: 直接 Kill()」，区分平台信号语义
+- `{repo}\internal\media\export.go:437`（os.OpenFile）：`0o644` 权限位跨平台兼容（Windows 忽略权限位）
 - 未发现硬编码 `/` 路径分隔符的 `filepath.Join` 调用
 
 ### 2.6 资源泄漏 ✅ 通过
@@ -153,16 +153,16 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:877-878`（processImport）：`ctx, cancel := s.jobContext(...)` + `defer cancel()`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1502-1503`（export goroutine）：`ctx, cancel := s.jobContext(60 * time.Minute)` + `defer cancel()`
-- `E:\Qin\ai\new_docket_cut\internal\llm\llm.go:198`、`272`（LLM HTTP 请求）：`defer resp.Body.Close()`
-- `E:\Qin\ai\new_docket_cut\internal\llm\llm.go:200`、`274`（io.LimitReader）：4MB 上限防止内存爆炸
-- `E:\Qin\ai\new_docket_cut\internal\media\export.go:442-447`（sendcmd 文件）：`defer f.Close()` 错误处理
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1479-1482`（export goroutine 退出）：defer 内 `delete(exportCancelChs, thisExportID)` + `delete(exportCmds, thisExportID)` 清理 map
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1485-1490`（export 输出文件）：`defer os.Remove(out)` 失败时清理（success flag 控制是否删除）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2806`（SSE 推送）：defer recover 保护，极端网络异常时防止 goroutine 静默崩溃
-- `E:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx:127-140`（stopTracking）：清理 pollTimerRef / stallCheckTimerRef / wsDisconnectRef
-- `E:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx:143-149`（组件卸载）：`mountedRef.current = false` + `stopTrackingRef.current()` 卸载保护
+- `{repo}\internal\api\api.go:877-878`（processImport）：`ctx, cancel := s.jobContext(...)` + `defer cancel()`
+- `{repo}\internal\api\api.go:1502-1503`（export goroutine）：`ctx, cancel := s.jobContext(60 * time.Minute)` + `defer cancel()`
+- `{repo}\internal\llm\llm.go:198`、`272`（LLM HTTP 请求）：`defer resp.Body.Close()`
+- `{repo}\internal\llm\llm.go:200`、`274`（io.LimitReader）：4MB 上限防止内存爆炸
+- `{repo}\internal\media\export.go:442-447`（sendcmd 文件）：`defer f.Close()` 错误处理
+- `{repo}\internal\api\api.go:1479-1482`（export goroutine 退出）：defer 内 `delete(exportCancelChs, thisExportID)` + `delete(exportCmds, thisExportID)` 清理 map
+- `{repo}\internal\api\api.go:1485-1490`（export 输出文件）：`defer os.Remove(out)` 失败时清理（success flag 控制是否删除）
+- `{repo}\internal\api\api.go:2806`（SSE 推送）：defer recover 保护，极端网络异常时防止 goroutine 静默崩溃
+- `{repo}\web\src\ExportPage.tsx:127-140`（stopTracking）：清理 pollTimerRef / stallCheckTimerRef / wsDisconnectRef
+- `{repo}\web\src\ExportPage.tsx:143-149`（组件卸载）：`mountedRef.current = false` + `stopTrackingRef.current()` 卸载保护
 
 ### 2.7 panic 兜底 ✅ 通过
 
@@ -170,7 +170,7 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:866-876`（processImport）：
+- `{repo}\internal\api\api.go:866-876`（processImport）：
 
   ```go
   defer func() {
@@ -183,7 +183,7 @@
   ```
 
   panic 时标记 source failed + 广播 failed 进度，前端不再 loading
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1491-1498`（export goroutine）：
+- `{repo}\internal\api\api.go:1491-1498`（export goroutine）：
 
   ```go
   defer func() {
@@ -197,7 +197,7 @@
   ```
 
   panic 时写入 ExportErrPanic 终态 + 推送 failed 进度
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:3008-3013`（updateWeightsForAction）：
+- `{repo}\internal\api\api.go:3008-3013`（updateWeightsForAction）：
 
   ```go
   defer func() {
@@ -208,7 +208,7 @@
   ```
 
   异步权重更新失败仅 log，不影响主流程
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2806`（SSE 推送 goroutine）：defer recover 保护
+- `{repo}\internal\api\api.go:2806`（SSE 推送 goroutine）：defer recover 保护
 - defer 顺序正确（LIFO）：export goroutine 中 panic recover（L1491-1498）先于 os.Remove（L1485-1490）和 map delete（L1479-1482）执行，recover 后才清理资源
 
 ---
@@ -218,7 +218,7 @@
 ### P1-1 cancelExportByID 的 close(ch) 在锁外存在并发 panic 风险
 
 - **优先级**：P1
-- **文件路径**：`E:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件路径**：`{repo}\internal\api\api.go`
 - **行号**：1593-1617（关键行：1597 Unlock、1602-1607 select+close）
 - **证据**：
 

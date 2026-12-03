@@ -4,7 +4,7 @@
 - 审核版本：v5.19（HEAD `26561bc`，基于 v5.18.1）
 - 审核方法论：`docs/superpowers/audit-checklist.md` §2 22 项 checklist + §3 P0 分级策略
 - 审核员：主审核协调员（GLM-5.2）+ 4 个对抗性 subagent
-- 工作区：`E:\Qin\ai\new_docket_cut`
+- 工作区：`{repo}`
 - 主工作流：`codex-engineering-workflows → audit` + `test-driven-development` + `verification-before-completion`
 
 ---
