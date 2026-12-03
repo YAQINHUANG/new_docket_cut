@@ -201,7 +201,11 @@ for variant in empty unrelated missing-startup-column invalid-export-row invalid
     if [ "$variant" = legacy ]; then
         DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar"
         ./scripts/restore.sh "$fixture-backup.tar" "$fixture-restored"
-        cmp "$fixture/app.db" "$fixture-restored/data/app.db"
+        # 夹具属于容器内 app 用户，宿主机运行者无权读取，在容器内比较。
+        docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+            --volume "$fixture:/before:ro" --volume "$fixture-restored/data:/after:ro" "$DOCKET_IMAGE" -ec '
+            test "$(sha256sum < /before/app.db)" = "$(sha256sum < /after/app.db)"
+        '
         continue
     fi
     if DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar" > "$fixture-backup.log" 2>&1; then

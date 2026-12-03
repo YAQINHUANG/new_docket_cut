@@ -292,6 +292,10 @@ func makePhoneColorChart(t *testing.T, path, primaries, transfer, matrix, missin
 		if tag.flag == missing {
 			tag.value = "unknown"
 		}
+		// zscale 写作 bt470bg/bt470m，ffmpeg 的 -color_trc 只认 gamma28/gamma22。
+		if name, ok := map[string]string{"bt470bg": "gamma28", "bt470m": "gamma22"}[tag.value]; ok && tag.flag == "color_trc" {
+			tag.value = name
+		}
 		args = append(args, "-"+tag.flag, tag.value)
 	}
 	s3FFmpeg(t, append(args, path)...)
