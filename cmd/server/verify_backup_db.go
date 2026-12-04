@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,15 @@ import (
 	"videoeditor/internal/store"
 )
 
+var (
+	errBackupMissingExports = errors.New("已有成片历史的数据库缺少成片表。")
+	errBackupOrphanClip     = errors.New("时间线片段缺少所属项目的素材。")
+)
+
 func backupDatabaseDiagnostic(err error) string {
+	if err == errBackupMissingExports || err == errBackupOrphanClip {
+		return err.Error()
+	}
 	var sqliteErr *sqlite.Error
 	if errors.Is(err, syscall.ENOSPC) || (errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_FULL) {
 		return "备份校验的临时空间不足，请腾出空间后重试。"
@@ -23,7 +32,7 @@ func backupDatabaseDiagnostic(err error) string {
 	return "项目数据库校验失败。请确认选择了正确的数据目录，且应用可以打开其中的项目。"
 }
 
-func verifyBackupDatabase(path string) error {
+func verifyBackupDatabase(path string, warnings io.Writer) error {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return fmt.Errorf("缺少有效的数据库文件")
@@ -44,6 +53,17 @@ func verifyBackupDatabase(path string) error {
 	if err != nil || signature != 3 {
 		return fmt.Errorf("找不到项目、素材和片段表")
 	}
+	var integrity string
+	if err := source.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
+		return fmt.Errorf("数据库完整性检查失败")
+	}
+	if err := verifyBackupDatabaseContents(source); err != nil {
+		fmt.Fprintf(warnings, "项目数据库检查警告。%s 操作将继续。\n", backupDatabaseDiagnostic(err))
+	}
+	return nil
+}
+
+func verifyBackupDatabaseContents(source *sql.DB) error {
 	var hasExports, hadExportSchema bool
 	if err := source.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='exports'),
@@ -54,11 +74,7 @@ func verifyBackupDatabase(path string) error {
 	// These tables first shipped after exports. Check the source schema
 	// before migrations have a chance to create an empty replacement.
 	if !hasExports && hadExportSchema {
-		return fmt.Errorf("已有成片历史的数据库缺少成片表")
-	}
-	var integrity string
-	if err := source.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil || integrity != "ok" {
-		return fmt.Errorf("数据库完整性检查失败")
+		return errBackupMissingExports
 	}
 	// Validate startup migrations on a separate SQLite snapshot. The archive
 	// must preserve the original database for both upgrades and rollbacks.
@@ -104,7 +120,7 @@ func verifyBackupDatabase(path string) error {
 		}
 		for _, clip := range timeline.Clips {
 			if !sources[clip.SourceID] {
-				return fmt.Errorf("时间线片段缺少所属项目的素材")
+				return errBackupOrphanClip
 			}
 		}
 		if _, err := st.ListExports(project.ID); err != nil {

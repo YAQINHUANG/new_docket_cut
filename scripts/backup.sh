@@ -235,6 +235,7 @@ docker exec --user 0 "$lock_container" /usr/local/bin/docket-entrypoint /bin/sh 
         echo "备份目录中有符号链接或特殊文件，无法生成可恢复的备份。" >&2
         exit 1
     fi
+    # 项目数据警告走 stderr，归档仍可写入 stdout。
     /usr/local/bin/docket-verify-backup-db /app/data/app.db
     tar --xattrs --xattrs-include=user.new_docket_cut.staging -cf - \
         --exclude="*/.docket-backup.*" --exclude="app/data/.docket-backup.lock" \

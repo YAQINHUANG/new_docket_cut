@@ -33,16 +33,18 @@ func TestVerifyBackupDatabaseRunsStartupMigrationsOnCopy(t *testing.T) {
 		INSERT INTO projects VALUES(1, '旧项目');`
 	for _, tc := range []struct {
 		name, schema string
+		warning      string
 		valid        bool
 	}{
-		{"migratable legacy project", legacySchema, true},
+		{"migratable legacy project", legacySchema, "", true},
+		{"orphan clip", legacySchema + `INSERT INTO clips VALUES(1,1,999,0,30,0);`, "时间线片段缺少所属项目的素材", true},
 		{"lost exports from an installation with markers", legacySchema + `
 			CREATE TABLE markers(id INTEGER PRIMARY KEY, project_id INTEGER, position_sec REAL, label TEXT, color TEXT);
-		`, false},
+		`, "已有成片历史的数据库缺少成片表", true},
 		{"missing storage recovery column", legacySchema + `
 			CREATE TABLE exports(id INTEGER PRIMARY KEY, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT);
-			CREATE TABLE storage_transfer_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL);`, false},
-		{"unrelated SQLite", `CREATE TABLE unrelated(id INTEGER PRIMARY KEY);`, false},
+			CREATE TABLE storage_transfer_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL);`, "项目数据库检查警告", true},
+		{"unrelated SQLite", `CREATE TABLE unrelated(id INTEGER PRIMARY KEY);`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app.db")
@@ -61,8 +63,16 @@ func TestVerifyBackupDatabaseRunsStartupMigrationsOnCopy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyBackupDatabase(path); (err == nil) != tc.valid {
+			var warnings strings.Builder
+			if err := verifyBackupDatabase(path, &warnings); (err == nil) != tc.valid {
 				t.Errorf("validation result: %v, want accepted=%t", err, tc.valid)
+			}
+			if tc.warning == "" {
+				if warnings.Len() != 0 {
+					t.Errorf("unexpected warning: %q", warnings.String())
+				}
+			} else if !strings.Contains(warnings.String(), "项目数据库检查警告") || !strings.Contains(warnings.String(), tc.warning) {
+				t.Errorf("warning = %q, want %q", warnings.String(), tc.warning)
 			}
 			after, err := os.ReadFile(path)
 			if err != nil || !bytes.Equal(before, after) {
@@ -72,7 +82,7 @@ func TestVerifyBackupDatabaseRunsStartupMigrationsOnCopy(t *testing.T) {
 	}
 }
 
-func TestVerifyBackupDatabaseRejectsLogicalDamageInLiveProjects(t *testing.T) {
+func TestVerifyBackupDatabaseWarnsAboutLogicalDamageInProjects(t *testing.T) {
 	for _, tc := range []struct {
 		name, damage string
 		archived     bool
@@ -109,15 +119,55 @@ func TestVerifyBackupDatabaseRejectsLogicalDamageInLiveProjects(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := verifyBackupDatabase(path); err != nil {
-				t.Fatalf("healthy control: %v", err)
+			var warnings strings.Builder
+			if err := verifyBackupDatabase(path, &warnings); err != nil || warnings.Len() != 0 {
+				t.Fatalf("healthy control: %v, warnings %q", err, warnings.String())
 			}
 			if _, err := st.Exec(tc.damage); err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyBackupDatabase(path); err == nil {
-				t.Errorf("verification accepted %s", tc.name)
+			if err := verifyBackupDatabase(path, &warnings); err != nil || !strings.Contains(warnings.String(), "项目数据库检查警告") {
+				t.Errorf("logical damage must warn and allow the operation: %v, warnings %q", err, warnings.String())
 			}
 		})
+	}
+}
+
+func TestVerifyBackupDatabaseRejectsPhysicalCorruption(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`
+		CREATE TABLE projects(id INTEGER PRIMARY KEY);
+		CREATE TABLE sources(id INTEGER PRIMARY KEY);
+		CREATE TABLE clips(id INTEGER PRIMARY KEY);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	var pageSize, rootPage int64
+	if err := db.QueryRow("PRAGMA page_size").Scan(&pageSize); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT rootpage FROM sqlite_schema WHERE name='clips'").Scan(&rootPage); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteAt([]byte{0}, (rootPage-1)*pageSize)
+	closeErr := file.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("corrupt the clips b-tree page: %v, %v", err, closeErr)
+	}
+	var warnings strings.Builder
+	if err := verifyBackupDatabase(path, &warnings); err == nil || err.Error() != "数据库完整性检查失败" || warnings.Len() != 0 {
+		t.Errorf("physical damage must fail the integrity check: %v, warnings %q", err, warnings.String())
 	}
 }

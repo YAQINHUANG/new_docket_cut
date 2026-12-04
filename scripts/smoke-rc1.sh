@@ -162,7 +162,7 @@ COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" ./scripts/compose.sh rm -f app
 wait_app
 started_at=$(docker inspect -f '{{.State.StartedAt}}' "$application")
 
-for variant in empty unrelated missing-startup-column invalid-export-row invalid-archived-timeline missing-modern-exports missing-legacy-exports legacy; do
+for variant in empty unrelated corrupt orphan-clip missing-startup-column invalid-export-row invalid-archived-timeline missing-modern-exports missing-legacy-exports legacy; do
     fixture="$smoke_dir/db-$variant"
     mkdir "$fixture"
     docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
@@ -170,11 +170,12 @@ for variant in empty unrelated missing-startup-column invalid-export-row invalid
         touch /fixture/app.db
         if [ "$1" = unrelated ]; then
             sqlite3 /fixture/app.db "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);"
-        elif [ "$1" = invalid-export-row ] || [ "$1" = invalid-archived-timeline ] || \
+        elif [ "$1" = orphan-clip ] || [ "$1" = invalid-export-row ] || [ "$1" = invalid-archived-timeline ] || \
             [ "$1" = missing-modern-exports ] || [ "$1" = missing-legacy-exports ]; then
             tar -xOf /control.tar app/data/app.db > /fixture/app.db
             test "$(sqlite3 /fixture/app.db "SELECT count(*) FROM exports")" -gt 0
             case "$1" in
+                orphan-clip) sqlite3 /fixture/app.db "UPDATE clips SET source_id=-1;" ;;
                 invalid-export-row) sqlite3 /fixture/app.db "UPDATE exports SET created_at=NULL;" ;;
                 invalid-archived-timeline)
                     sqlite3 /fixture/app.db "UPDATE projects SET archived=1; UPDATE clips SET in_frame=\"invalid\";" ;;
@@ -182,7 +183,7 @@ for variant in empty unrelated missing-startup-column invalid-export-row invalid
                 missing-legacy-exports)
                     sqlite3 /fixture/app.db "DROP TABLE storage_transfer_jobs; DROP TABLE source_cleanup_jobs; DROP TABLE exports;" ;;
             esac
-        elif [ "$1" = missing-startup-column ] || [ "$1" = legacy ]; then
+        elif [ "$1" = missing-startup-column ] || [ "$1" = legacy ] || [ "$1" = corrupt ]; then
             sqlite3 /fixture/app.db "
                 CREATE TABLE projects(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
                 CREATE TABLE sources(id INTEGER PRIMARY KEY,project_id INTEGER NOT NULL,path TEXT NOT NULL,
@@ -196,18 +197,40 @@ for variant in empty unrelated missing-startup-column invalid-export-row invalid
                     CREATE TABLE storage_transfer_jobs(id TEXT PRIMARY KEY,payload TEXT NOT NULL);"
             fi
         fi
+        if [ "$1" = corrupt ]; then
+            page_size=$(sqlite3 /fixture/app.db "PRAGMA page_size")
+            root_page=$(sqlite3 /fixture/app.db "SELECT max(rootpage) FROM sqlite_schema")
+            printf "\000" | dd of=/fixture/app.db bs=1 seek="$(((root_page - 1) * page_size))" conv=notrunc status=none
+        fi
         chown -R app:app /fixture
     ' smoke "$variant"
-    if [ "$variant" = legacy ]; then
-        DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar"
-        ./scripts/restore.sh "$fixture-backup.tar" "$fixture-restored"
-        # 夹具属于容器内 app 用户，宿主机运行者无权读取，在容器内比较。
-        docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
-            --volume "$fixture:/before:ro" --volume "$fixture-restored/data:/after:ro" "$DOCKET_IMAGE" -ec '
-            test "$(sha256sum < /before/app.db)" = "$(sha256sum < /after/app.db)"
-        '
-        continue
-    fi
+    case "$variant" in
+        empty|unrelated|corrupt) ;;
+        *)
+            DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar" > "$fixture-backup.log" 2>&1
+            ./scripts/restore.sh "$fixture-backup.tar" "$fixture-restored" > "$fixture-restore.log" 2>&1
+            warning='项目数据库检查警告'
+            if [ "$variant" = legacy ]; then
+                if grep -q "$warning" "$fixture-backup.log" "$fixture-restore.log"; then
+                    echo '可迁移的旧数据库不应出现校验警告。' >&2
+                    exit 1
+                fi
+            else
+                if [ "$variant" = orphan-clip ]; then
+                    warning='时间线片段缺少所属项目的素材'
+                fi
+                grep -q "$warning" "$fixture-backup.log"
+                grep -q "$warning" "$fixture-restore.log"
+            fi
+            docker run --rm --pull never --network none --user 0 --entrypoint /bin/sh \
+                --volume "$fixture:/before:ro" --volume "$fixture-restored/data:/after:ro" "$DOCKET_IMAGE" -ec '
+                before=$(sha256sum < /before/app.db)
+                after=$(sha256sum < /after/app.db)
+                test "$before" = "$after"
+            '
+            continue
+            ;;
+    esac
     if DOCKET_DATA_DIR="$fixture" ./scripts/backup.sh "$fixture-backup.tar" > "$fixture-backup.log" 2>&1; then
         echo '无效数据库不应生成备份。' >&2
         exit 1
@@ -228,7 +251,7 @@ for variant in empty unrelated missing-startup-column invalid-export-row invalid
     grep -q '项目数据库校验失败' "$fixture-restore.log"
     test ! -e "$fixture-restored"
 done
-echo '备份拒绝错配配置，备份和恢复均拒绝无效数据库并保留可迁移旧库。'
+echo '备份和恢复均拒绝损坏数据库，保留可迁移旧库，并对孤立片段等项目数据问题显示警告。'
 
 if COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME-peer" \
     ./scripts/backup.sh "$smoke_dir/other-project.tar" > "$smoke_dir/other-project.log" 2>&1; then

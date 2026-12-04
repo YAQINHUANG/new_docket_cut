@@ -46,6 +46,7 @@ unpack_archive='
         exit 1
     fi
 '
+# 校验程序在项目数据异常时显示警告并继续，数据库损坏时返回失败。
 if [ "$(id -u)" -eq 1000 ] && [ "$(stat -f -c %t "$stage")" = 6969 ]; then
     # On a private root-squashed NFS directory Docker's root cannot even
     # bind the subdirectory. Unpack as its owner and stream only the DB

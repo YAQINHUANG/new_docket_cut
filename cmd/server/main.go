@@ -25,7 +25,7 @@ func main() {
 		if len(os.Args) != 3 {
 			log.Fatal("缺少要校验的项目数据库")
 		}
-		if err := verifyBackupDatabase(os.Args[2]); err != nil {
+		if err := verifyBackupDatabase(os.Args[2], os.Stderr); err != nil {
 			log.Fatal(backupDatabaseDiagnostic(err))
 		}
 		return
