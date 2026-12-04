@@ -53,7 +53,7 @@
 
 #### P2-TC-1 边界盲区：`clipDurationSec(FrameFPS=0)` 回退 30 缺独立单测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\ai\ai.go` L51-57
+- 文件：`{repo}\internal\ai\ai.go` L51-57
 - 代码：
 
   ```go
@@ -73,7 +73,7 @@
 
 #### P2-TC-2 边界盲区：`GeneratePersonalizedSuggestion` NaN 输入未测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\ai\ai.go` L204-272
+- 文件：`{repo}\internal\ai\ai.go` L204-272
 - 现状：8 case 表驱动覆盖正常值与 avg=0，未测 `clipDurSec=NaN`/`clipRotation=NaN`/`clipScale=NaN`/`stats.AvgClipDurSec=NaN`
 - 风险：NaN 比较全部返回 false，会跳过 split/delete/keep/rotate/zoom 全部分支，最终落到默认 `suggest_keep`，但此行为未被显式锁定
 - 修复建议：补 1 case `clipDurSec=NaN, avg=10` 验证返回 `suggest_keep`（显式锁定 NaN 走默认分支的行为）
@@ -81,7 +81,7 @@
 
 #### P2-TC-3 边界盲区：`TopTransforms n=0` 未测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\ai\ai.go` L275-293
+- 文件：`{repo}\internal\ai\ai.go` L275-293
 - 代码：`if n > len(list) { n = len(list) }` 后 `out := make([]string, n)`，n=0 时返回空 slice
 - 现状：`TestTopTransforms`（ai_test.go L285-303）只测 n=2 与 n=10，未测 n=0/n=-1
 - 风险：n=-1 时 `make([]string, -1)` 会 panic（runtime error: makeslice: len out of range）；n=0 行为隐式正确但未锁定
@@ -90,7 +90,7 @@
 
 #### P2-TC-4 边界盲区：`FitScale` 除零未测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\timeline\transform.go` L6-19
+- 文件：`{repo}\internal\timeline\transform.go` L6-19
 - 代码：`sx := float64(outW) / float64(srcW)` 在 `srcW=0` 时产生 `+Inf`
 - 现状：`TestFitScaleContainCover`（transform_test.go L7-16）仅测 1920×1080→1080×1920 正常值
 - 风险：若调用方传入 `srcW=0`（如未初始化的 source），`FitScale` 返回 Inf 导致后续 scale 计算产生 NaN，无显式测试锁定此行为
@@ -100,7 +100,7 @@
 
 #### P2-TC-5 边界盲区：`GenerateSendcmdFiles` totalFrames>200000 截断未测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\media\export.go` L398-400
+- 文件：`{repo}\internal\media\export.go` L398-400
 - 代码：
 
   ```go
@@ -130,7 +130,7 @@
 
 #### P2-TC-6 mock 假阳性：`TestApplyAIPlanAlreadyAppliedReturns200` 未区分锁外早返回与锁内二次检查（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\api\api_test.go` L6193-6224
+- 文件：`{repo}\internal\api\api_test.go` L6193-6224
 - 测试代码：
 
   ```go
@@ -148,7 +148,7 @@
 
 #### P2-TC-7 mock 假阳性：`ActionSummaryPanel.test.tsx` `getActionSummary` reject 时未验证其他 API 不被调用（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\web\src\ActionSummaryPanel.test.tsx` L82-86
+- 文件：`{repo}\web\src\ActionSummaryPanel.test.tsx` L82-86
 - 测试代码：
 
   ```tsx
@@ -179,7 +179,7 @@
 
 #### P2-TC-8 断言强度偏弱：`TestExportConflictWhileRunning` 未用 `toHaveBeenCalledTimes(1)` 强断言 `cancelExportByID`（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\api\api_test.go` L5895-5962
+- 文件：`{repo}\internal\api\api_test.go` L5895-5962
 - 现状：测试注释 L5958-5961 自承「不强断言 map 立即清空」，仅验证新导出启动成功，未验证 `cancelExportByID` 调用次数
 - 风险：若未来 `cancelExportByID` 被错误地调用 0 次（auto-cancel 失效）或 2 次（重复取消），测试不会失败
 - 修复建议：在测试中注入 spy 或通过 `exportCancelChs` map 长度变化断言 `cancelExportByID` 恰好被调用 1 次
@@ -201,7 +201,7 @@
 
 #### P2-TC-9 cleanup 盲区：`ExportPage connectProgress` 返回的 disconnect 函数在 unmount 时未被验证调用（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\web\src\ExportPage.test.tsx` L1-205
+- 文件：`{repo}\web\src\ExportPage.test.tsx` L1-205
 - 现状：`vi.mock("./api", ...)` 中 `connectProgress: vi.fn(() => () => {})` 返回空 disconnect，但测试从未验证 unmount 时 disconnect 被调用
 - 风险：若 `useEffect` cleanup 函数遗漏调用 `disconnect()`，WS 订阅会泄漏，测试不会失败
 - 修复建议：补测试 `const disconnectSpy = vi.fn(); (api.connectProgress as ...).mockReturnValue(disconnectSpy); const { unmount } = render(...); unmount(); expect(disconnectSpy).toHaveBeenCalledTimes(1);`
@@ -209,7 +209,7 @@
 
 #### P2-TC-10 cleanup 盲区：`TestGenerateSendcmdFilesEmptyDir` 未验证「无关键帧 clip 不写文件」（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\media\export_keyframe_test.go` L222-240
+- 文件：`{repo}\internal\media\export_keyframe_test.go` L222-240
 - 现状：测试验证 `clips[0].CmdFile == ""`（空 cmdDir 与 fps=0 时），但未验证「有关键帧但 cmdDir 有效」时第二个无关键帧 clip 是否也不写文件
 - 风险：若未来重构让无关键帧 clip 也生成空 cmd 文件，测试不会失败
 - 修复建议：`TestGenerateSendcmdFiles`（L178-219）已部分覆盖（L203 `clips[1].CmdFile != ""` 断言），可加强为「文件系统不存在 clips[1].CmdFile 路径」断言
@@ -247,7 +247,7 @@
 
 #### P2-TC-11 回归缺口：v5.15.1 retry_count 短路路径无对应单测（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\internal\api\api.go` L1531-1542
+- 文件：`{repo}\internal\api\api.go` L1531-1542
 - 代码：
 
   ```go
@@ -272,7 +272,7 @@
 
 #### P2-TC-12 回归缺口：v5.18 P0-3 回归测试位于 `EditorPage.test.tsx` 而非 `EditorPage.paste.test.tsx`（待验证）
 
-- 文件：`E:\Qin\ai\new_docket_cut\web\src\EditorPage.test.tsx` L1041-1078
+- 文件：`{repo}\web\src\EditorPage.test.tsx` L1041-1078
 - 现状：v5.18 P0-3 回归测试「剪切时 quickHash 空、粘贴时 sources 已有 hash 仍可跨项目粘贴」存在于 `EditorPage.test.tsx`，而 `EditorPage.paste.test.tsx` 仅 54 行、只覆盖 bug4（粘贴属性立即持久化）
 - 风险：`EditorPage.paste.test.tsx` 文件名暗示覆盖所有 paste 相关回归，但实际 v5.18 P0-3 在另一个文件，维护者可能遗漏
 - 修复建议：在 `EditorPage.paste.test.tsx` 顶部注释标注「v5.18 P0-3 回归测试在 EditorPage.test.tsx L1041-1078」，或迁移测试到 `EditorPage.paste.test.tsx` 统一管理
@@ -394,4 +394,4 @@
 
 **审核完成时间**：2026-07-20
 **审核员**：测试覆盖维度 subagent
-**报告文件**：`E:\Qin\ai\new_docket_cut\docs\review-v5.19-adversarial-test-coverage.md`
+**报告文件**：`{repo}\docs\review-v5.19-adversarial-test-coverage.md`

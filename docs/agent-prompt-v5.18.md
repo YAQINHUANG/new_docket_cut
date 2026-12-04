@@ -1,6 +1,6 @@
 # Agent 任务：new_docket_cut v5.18 — O-08 跨项目粘贴 flake 加固
 
-工作区：`E:\Qin\ai\new_docket_cut`  
+工作区：`{repo}`  
 语言：中文注释 / 中文用户文案 / 中文 commit message  
 **agent-workflow**：`using-agent-skills` 阶段路由 + `codex-engineering-workflows` → **code-review-bugfix**（`references/code-review-bugfix.md`）  
 Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `composer-2.5-fast`。
@@ -11,9 +11,9 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `compose
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
-3. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
+3. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`
 4. Superpowers `verification-before-completion`
 5. 规格：`docs/superpowers/plans/2026-07-20-v5.18-o08-paste-flake.md`
 6. 基线：`AGENTS.md` V107 / CHANGELOG `[v5.17.1]` / `docs/review-v5.17.1-progress.md`

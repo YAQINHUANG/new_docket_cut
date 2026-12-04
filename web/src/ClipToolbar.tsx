@@ -1,18 +1,20 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 
 export type TransformMode = 'off' | 'scale' | 'rotate';
 
 export const ClipToolbar = memo(function ClipToolbar({
   hasClip,
   onSplit, onDelete, onMerge, onDuplicate, onFreeze, onReplace, onCut, onCopy, onPaste, canPaste,
-  transformMode, onSetTransformMode,
+  transformMode, onSetTransformMode, freezeClipId, freezeDuration,
 }: {
   hasClip: boolean;
   onSplit?: () => void;
   onDelete?: () => void;
   onMerge?: () => void;
   onDuplicate?: () => void;
-  onFreeze?: () => void;
+  onFreeze?: (seconds: number) => void;
+  freezeClipId?: number;
+  freezeDuration?: number;
   onReplace?: () => void;
   onCut?: () => void;
   onCopy?: () => void;
@@ -34,6 +36,7 @@ export const ClipToolbar = memo(function ClipToolbar({
     background: transformMode === 'rotate' ? "var(--color-viz-mode-rotate)" : undefined,
     color: transformMode === 'rotate' ? "white" : undefined,
   };
+  const durationInput = useRef<HTMLInputElement>(null);
   return (
     <div className="row" style={{ flexWrap: "wrap", gap: 4, margin: "8px 0" }}>
       <button style={btn} disabled={!hasClip} onClick={onSplit} title="分割当前片段" aria-label="分割当前片段">分割</button>
@@ -43,7 +46,16 @@ export const ClipToolbar = memo(function ClipToolbar({
       <button style={btn} disabled={!hasClip} onClick={onCopy} title="复制当前片段到剪贴板" aria-label="复制当前片段到剪贴板">复制</button>
       <button style={btn} disabled={!canPaste} onClick={onPaste} title="粘贴剪贴板片段到当前位置" aria-label="粘贴剪贴板片段到当前位置">粘贴</button>
       <button style={btn} disabled={!hasClip} onClick={onDuplicate} title="快速复制当前片段（就地副本）" aria-label="快速复制当前片段">副本</button>
-      <button style={btn} disabled={!hasClip} onClick={onFreeze} title="定格当前帧：在当前位置插入一张静止图片片段，常用于强调某个画面" aria-label="定格当前帧">❄ 定格</button>
+      {onFreeze && <label style={{ fontSize: 12 }}>定格秒数 <input
+        key={`${freezeClipId}/${freezeDuration}`}
+        ref={durationInput} type="number" min={0.04} max={30} step="any"
+        defaultValue={freezeDuration ?? 0.5} required disabled={!hasClip}
+        style={{ width: 60, minHeight: "var(--toolbar-min-h)" }}
+      /></label>}
+      <button style={btn} disabled={!hasClip} onClick={() => {
+        const input = durationInput.current;
+        if (input?.reportValidity()) onFreeze?.(input.valueAsNumber);
+      }} aria-label="定格当前帧" title={freezeDuration ? "更新定格时长" : "按设置的时长定格当前帧"}>{freezeDuration ? "更新定格" : "❄ 定格"}</button>
       <button style={btn} disabled={!hasClip} onClick={onReplace} title="替换素材源：保留时间线位置和变换，只替换视频素材" aria-label="替换素材源">替换</button>
       <button
         style={activeBtnScale}

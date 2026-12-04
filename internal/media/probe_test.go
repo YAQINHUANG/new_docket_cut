@@ -80,6 +80,24 @@ func TestParseProbeReadsFileSizeFromFormat(t *testing.T) {
 	}
 }
 
+func TestProbeUsesStreamDurationWhenContainerOmitsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		want           float64
+	}{
+		{"numeric stream duration", `{"streams":[{"codec_type":"video","codec_name":"h264","duration":"1200.125"}],"format":{"duration":"N/A"}}`, 1200.125},
+		{"Matroska duration tag", `{"streams":[{"codec_type":"video","codec_name":"h264","tags":{"DURATION":"00:18:24.5"}},{"codec_type":"audio","tags":{"DURATION":"00:20:00.250000000"}}],"format":{}}`, 1200.25},
+		{"valid container duration", `{"streams":[{"codec_type":"video","codec_name":"h264","duration":"1200.125"}],"format":{"duration":"1201"}}`, 1201},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, err := parseProbe([]byte(tc.metadata))
+			if err != nil || meta.DurationSec != tc.want || meta.ProcessingDuration() != tc.want {
+				t.Fatalf("duration = %.6f, processing duration = %.6f (%v), want %.6f", meta.DurationSec, meta.ProcessingDuration(), err, tc.want)
+			}
+		})
+	}
+}
+
 func TestProbeUsesFFprobeSizeWithoutSecondStat(t *testing.T) {
 	ffprobe := filepath.Join(t.TempDir(), "fake-ffprobe")
 	if runtime.GOOS == "windows" {
@@ -108,5 +126,29 @@ func TestSupportedCodec(t *testing.T) {
 	}
 	if Supported("vp9") {
 		t.Fatal("vp9 not supported")
+	}
+}
+
+func TestProbePrefersContainerCountAndFallsBackToPackets(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("使用 POSIX 命令替身")
+	}
+	ffprobe := filepath.Join(t.TempDir(), "ffprobe")
+	if err := os.WriteFile(ffprobe, []byte(`#!/bin/sh
+case " $* " in
+  *" -count_frames "*) exit 1 ;;
+  *" -count_packets "*" indexed.mp4 "*) exit 1 ;;
+  *" -count_packets "*) printf '%s' '{"streams":[{"nb_read_packets":"48"}]}' ;;
+  *" indexed.mp4 "*) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264","nb_frames":"48"},{"codec_type":"audio"}]}' ;;
+  *) printf '%s' '{"streams":[{"codec_type":"video","codec_name":"h264"},{"codec_type":"audio"}]}' ;;
+esac
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"indexed.mp4", "unindexed.mkv"} {
+		meta, err := Probe(t.Context(), ffprobe, name)
+		if err != nil || meta.FrameCount != 48 || !meta.HasAudio {
+			t.Fatalf("%s: expected 48 frames and audio, got %+v (%v)", name, meta, err)
+		}
 	}
 }

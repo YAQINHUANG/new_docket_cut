@@ -9,7 +9,7 @@ const OUT_DIR = path.resolve(process.cwd(), "..", "docs", "test-results-browser-
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const CHROMIUM_PATH =
-  "D:\\Users\\huang\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
+  "D:\\Users\\{user}\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
 
 async function main() {
   const browser = await chromium.launch({ headless: true, executablePath: CHROMIUM_PATH });

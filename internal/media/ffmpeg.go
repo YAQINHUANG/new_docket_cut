@@ -3,14 +3,11 @@ package media
 import (
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
 )
-
-// VideoCodec 是导出/代理使用的视频编码器，默认 Intel QSV 硬编；
-// 无 QSV 设备的环境（如本地 Docker）可经配置改为 libx264 软件编码。
-var VideoCodec = "h264_qsv"
 
 // 代理视频码率（按高度分档）
 const (
@@ -18,30 +15,76 @@ const (
 	proxyBitrate480p = "800k"
 )
 
-func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool) []string {
-	var vf []string
+func ProxyVariantArgs(in, out string, height int, fps float64, hdr bool, codec string) []string {
+	var color VideoColor
 	if hdr {
-		vf = append(vf, "zscale=transfer=linear:npl=100", "tonemap=tonemap=hable:desat=0",
-			"zscale=primaries=bt709:transfer=bt709:matrix=bt709", "format=yuv420p")
+		color.kind = colorHDR
+	}
+	return ColorProxyVariantArgs(in, out, height, fps, color, codec)
+}
+
+func ColorProxyVariantArgs(in, out string, height int, fps float64, color VideoColor, codec string) []string {
+	var vf []string
+	if filters := color.sdrFilters(); filters != "" {
+		vf = append(vf, filters)
 	}
 	vf = append(vf, fmt.Sprintf("scale=-2:%d", height))
-	br := proxyBitrate720p
-	if height <= 480 {
-		br = proxyBitrate480p
-	}
-	// v4.3 BE-4: -loglevel error 减少 CombinedOutput 内存占用（代理生成 stderr 可达数 MB）
-	return []string{
+	args := []string{
 		"-y", "-hide_banner", "-loglevel", "error", "-i", in,
 		"-vf", strings.Join(vf, ","),
-		"-r", trimNum(fps), "-vsync", "cfr",
-		"-c:v", VideoCodec, "-b:v", br,
-		"-c:a", "aac", "-b:a", "128k",
-		out,
 	}
+	return append(args, proxyVariantOutputArgs(out, height, fps, codec)...)
+}
+
+// ProbedColorProxyVariantArgs uses the same per-sequence conversion as
+// export. The last sequence ends at EOF without padding missing content.
+func ProbedColorProxyVariantArgs(ctx context.Context, ffprobe, in, out string, height int, fps float64, meta Meta, codec string) ([]string, error) {
+	length := meta.PlayableDuration()
+	changes, err := findVideoColorChanges(ctx, ffprobe, in, meta, 0, length)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"-xerror"}
+	var output []string
+	if len(changes) == 0 {
+		output = ColorProxyVariantArgs(in, out, height, fps, meta.SourceColor(), codec)
+	} else {
+		var graph strings.Builder
+		clip := ExportClipV2{OutSec: length, Color: meta.SourceColor()}
+		for _, change := range changes {
+			if change.at > 0 && change.at < length {
+				clip.colorChanges = append(clip.colorChanges, change)
+			}
+		}
+		clip.writeColorSpans(&graph, 0, fps, 0, "proxy")
+		fmt.Fprintf(&graph, ",scale=-2:%d,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]", height)
+		output = []string{"-y", "-hide_banner", "-loglevel", "error", "-reinit_filter:v", "0", "-i", in,
+			"-filter_complex", graph.String(), "-map", "[v]", "-map", "0:a:0?"}
+		output = append(output, proxyVariantOutputArgs(out, height, fps, codec)...)
+	}
+	if length > 0 && meta.videoDurationSec > 0 {
+		return append(append(args, output[:len(output)-1]...), "-t", trimNum(length), out), nil
+	}
+	return append(args, output...), nil
+}
+
+func proxyVariantOutputArgs(out string, height int, fps float64, codec string) []string {
+	args := []string{
+		"-r", trimNum(fps), "-vsync", "cfr",
+		"-c:v", codec, "-g", strconv.Itoa(max(1, int(math.Round(fps)))),
+	}
+	if height <= 480 {
+		// The weak-link proxy favours random access: no frame reordering
+		// table and less interleaved preview audio to cross before a seek.
+		args = append(args, "-b:v", proxyBitrate480p, "-bf", "0", "-c:a", "aac", "-b:a", "64k")
+	} else {
+		args = append(args, "-b:v", proxyBitrate720p, "-c:a", "aac", "-b:a", "128k")
+	}
+	return append(args, "-movflags", "+faststart", out)
 }
 
 func ProxyArgs(in, out string) []string {
-	return ProxyVariantArgs(in, out, 720, 30, false)
+	return ProxyVariantArgs(in, out, 720, 30, false, "h264_qsv")
 }
 
 type ExportClip struct {
@@ -66,7 +109,7 @@ func ExportArgs(clips []ExportClip, out string) []string {
 	args = append(args,
 		"-filter_complex", filter.String(),
 		"-map", "[v]",
-		"-c:v", VideoCodec, "-b:v", "8000k",
+		"-c:v", "h264_qsv", "-b:v", "8000k",
 		out,
 	)
 	return args

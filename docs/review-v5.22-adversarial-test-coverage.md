@@ -37,7 +37,7 @@
 
 ### 2.1 P2-TC-1 — `TestGetAIPlanStatusLightweightResponseSize` ✅ 断言充分
 
-- **位置**：[internal/api/ai_plan_status_endpoint_test.go:141-189](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_status_endpoint_test.go#L141-L189)
+- **位置**：[internal/api/ai_plan_status_endpoint_test.go:141-189]({repo}/internal/api/ai_plan_status_endpoint_test.go#L141-L189)
 - **断言强度核对**：
   1. `len(body) >= 600` 字节数硬上限断言 ✅（构造 500 字符 `last_error` 最坏场景，验证响应 < 600 字节）
   2. `resp["plan_json"]` 字段不存在断言 ✅（用 `json.RawMessage` map 验证字段缺席，非空字符串比较）
@@ -48,7 +48,7 @@
 
 ### 2.2 P2-TC-2 — `TestCleanupOldAIPlansMaxIterations` ✅ 断言充分
 
-- **位置**：[internal/api/ai_plan_cleanup_test.go:194-241](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go#L194-L241)
+- **位置**：[internal/api/ai_plan_cleanup_test.go:194-241]({repo}/internal/api/ai_plan_cleanup_test.go#L194-L241)
 - **真实构造 10010 条记录**：使用 `BEGIN`/`COMMIT` 事务包裹 10010 次 INSERT，满足 `ai_plans.project_id` 外键约束（预先 INSERT `projects(id=1)`）。事务批量 INSERT 在 `:memory:` SQLite 中 < 1s。 ✅
 - **断言强度核对**：
   1. `deleted != 10000` 严格等值断言 ✅（maxIterations=100 × LIMIT 100 = 10000 上限）
@@ -61,7 +61,7 @@
 
 ### 2.3 P2-TC-3 — `TestPanicPathLastErrorTruncation` ✅ 断言充分（边界 = 500 未覆盖见 §3.1）
 
-- **位置**：[internal/api/ai_plan_async_test.go:271-341](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L271-L341)
+- **位置**：[internal/api/ai_plan_async_test.go:271-341]({repo}/internal/api/ai_plan_async_test.go#L271-L341)
 - **真实触发 panic**：`mockLLMClient{ panicMsg: strings.Repeat("A", 600) }`，`GeneratePlan` 内 `panic(m.panicMsg)` 立即触发，`runAIPlanGeneration` 的 `defer recover()` 捕获。 ✅
 - **断言强度核对**：
   1. `strings.HasPrefix(plan.LastError, "internal panic: ")` 前缀断言 ✅
@@ -74,7 +74,7 @@
 
 ### 2.4 P2-TC-4 — `TestPanicDuringShutdownSkipsDBWrite` ✅ 断言充分
 
-- **位置**：[internal/api/ai_plan_shutdown_test.go:208-276](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_shutdown_test.go#L208-L276)
+- **位置**：[internal/api/ai_plan_shutdown_test.go:208-276]({repo}/internal/api/ai_plan_shutdown_test.go#L208-L276)
 - **真实构造 shutdown + panic**：
   - `mockLLMClient{ delay: 500ms, panicMsg: "...", panicOnCtxDone: true }`
   - POST 后立即 `apiSrv.BeginShutdown()` 取消 `shutdownCtx`
@@ -90,7 +90,7 @@
 
 ### 2.5 P2-TC-5 — `vi.useFakeTimers({ now: startNow })` 改造 ✅ 改造生效
 
-- **位置**：[web/src/EditorPage.test.tsx:749-780](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L749-L780)
+- **位置**：[web/src/EditorPage.test.tsx:749-780]({repo}/web/src/EditorPage.test.tsx#L749-L780)
 - **真实控制 Date.now()**：
 
   ```ts
@@ -109,7 +109,7 @@
 
 ### 2.6 P2-7 — `TestRefreshSessionLockSkippedForUnauthorizedProject` ✅ 断言充分
 
-- **位置**：[internal/api/ai_plan_status_endpoint_test.go:194-229](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_status_endpoint_test.go#L194-L229)
+- **位置**：[internal/api/ai_plan_status_endpoint_test.go:194-229]({repo}/internal/api/ai_plan_status_endpoint_test.go#L194-L229)
 - **断言强度核对**：
   1. `r.StatusCode != http.StatusNotFound` 期望 404（`projectBelongsToUser(999999)` 失败） ✅
   2. `fakeLocker.refreshCount > 0` 等价 `not.toHaveBeenCalled` ✅（Go 风格用计数器替代 mock 断言）
@@ -119,8 +119,8 @@
 
 ### 2.7 PERF-7 测试块存在性验证（NEW-5 文档引用）
 
-- **文档引用**：[docs/perf/abortcontroller-cpu-benchmark.md:153](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md#L153) 引用「PERF-7 测试块「unmount 立即 abort 当前 sleep（不等 2s 完成）」」
-- **实际测试**：[web/src/EditorPage.test.tsx:709-739](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L709-L739) `it("v5.21 PERF-7: unmount 立即 abort 当前 sleep（不等 2s 完成）", ...)`
+- **文档引用**：[docs/perf/abortcontroller-cpu-benchmark.md:153]({repo}/docs/perf/abortcontroller-cpu-benchmark.md#L153) 引用「PERF-7 测试块「unmount 立即 abort 当前 sleep（不等 2s 完成）」」
+- **实际测试**：[web/src/EditorPage.test.tsx:709-739]({repo}/web/src/EditorPage.test.tsx#L709-L739) `it("v5.21 PERF-7: unmount 立即 abort 当前 sleep（不等 2s 完成）", ...)`
 - **断言强度**：`expect(mockGetAIPlanLightweightStatus).toHaveBeenCalledTimes(1)` 双断言（unmount 前后各一次），验证 unmount 后未再调用。 ✅
 - **结论**：文档引用准确，测试存在且断言充分。
 
@@ -130,16 +130,16 @@
 
 ### 3.1 P2-TC-22-1 — `TestPanicPathLastErrorTruncation` 未覆盖边界 = 500 字符场景
 
-- **位置**：[internal/api/ai_plan_async_test.go:271-341](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go#L271-L341)
+- **位置**：[internal/api/ai_plan_async_test.go:271-341]({repo}/internal/api/ai_plan_async_test.go#L271-L341)
 - **问题**：测试构造 600 字符 panic message 验证截断生效，但未覆盖边界 = 500 字符（恰好不截断）场景。
-- **代码风险**：[internal/api/api.go:5985-5986](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5985-L5986) 截断逻辑为 `if len(panicMsg) > 500`（严格大于）。若误改为 `>= 500`（off-by-one），500 字符 message 会被错误截断，但当前测试不会发现（600 字符仍会被截断，断言全通过）。
-- **评估**：截断逻辑与正常错误路径（[api.go:6007-6008](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6007-L6008)）完全对齐，正常路径有既有测试覆盖。off-by-one 风险低，但边界 = 500 是纯函数截断的经典边界用例，应补测试。
+- **代码风险**：[internal/api/api.go:5985-5986]({repo}/internal/api/api.go#L5985-L5986) 截断逻辑为 `if len(panicMsg) > 500`（严格大于）。若误改为 `>= 500`（off-by-one），500 字符 message 会被错误截断，但当前测试不会发现（600 字符仍会被截断，断言全通过）。
+- **评估**：截断逻辑与正常错误路径（[api.go:6007-6008]({repo}/internal/api/api.go#L6007-L6008)）完全对齐，正常路径有既有测试覆盖。off-by-one 风险低，但边界 = 500 是纯函数截断的经典边界用例，应补测试。
 - **建议**：v5.23 补 `TestPanicPathLastErrorTruncationBoundary500` 测试，构造 panic message 使 `panicMsg`（含 `"internal panic: "` 前缀）恰好 = 500 字符，断言 `last_error` 不含 `"...(truncated)"` 后缀。预期 < 10 行代码。
 - **严重度**：P2（测试增强，< 10 行，无架构改动）→ defer v5.23
 
 ### 3.2 P2-TC-22-2 — TC-5 fake timer 测试缺反向断言
 
-- **位置**：[web/src/EditorPage.test.tsx:749-780](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx#L749-L780)
+- **位置**：[web/src/EditorPage.test.tsx:749-780]({repo}/web/src/EditorPage.test.tsx#L749-L780)
 - **问题**：测试只验证「推进 121s > 120s deadline 触发超时」，未验证「推进 < 120s 不触发超时」的反向断言。
 - **代码风险**：若 deadline 误改为 60s（如 `Date.now() + 60000`），现有测试仍会通过（121s > 60s 仍触发超时文案），无法检测到 deadline 缩短 bug。反向断言能锁定 deadline 下限。
 - **评估**：deadline 误改概率低（代码审查可发现），但 fake timer 测试本应双向验证边界。补反向断言成本低。

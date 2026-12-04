@@ -1,0 +1,7 @@
+Copied two previously imported synthetic projects into the isolated runner
+{"kind":"range-anchor","load":"idle","ident":3,"frame":80,"ms":1425.1,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":3,"frame":275,"ms":1529.5,"last":{"ident":3,"frame":275,"levels":[255,255,0,0,255,0,0,0,255,0,255,255,0]},"note":1,"latest":"59.01699836464022","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":1,"frame":597,"ms":906.2,"last":{"ident":1,"frame":597,"levels":[255,0,255,0,255,0,255,0,0,255,255,0,0]},"note":1,"latest":"23.897000465102323","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":2,"frame":125,"ms":881.8,"last":{"ident":2,"frame":125,"levels":[255,0,255,255,255,255,255,0,0,0,0,255,0]},"note":1,"latest":"29.01366713176899","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":2,"frame":99,"ms":1736.8,"last":{"ident":2,"frame":99,"levels":[255,255,0,0,0,255,255,0,0,0,0,255,0]},"note":1,"latest":"27.976999002280508","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":1,"frame":550,"ms":1231.2,"last":{"ident":1,"frame":550,"levels":[0,255,255,0,0,255,0,0,0,255,255,0,0]},"note":1,"latest":"22.01033233561384","job":"cancelled"}

@@ -48,17 +48,33 @@ type Config struct {
 	CleanupThresholdBytes int64
 	// ShouldDelete 由调用方提供的回调，用于判断文件是否可删除。
 	// 返回 false 时跳过该文件（如 proxy 文件对应的 source 仍在 DB 中）。
-	// nil = 始终允许删除（仅按分类规则和年龄判断）。
+	// nil = 由 Remove 执行授权判断。
 	// 参数：category 文件分类（proxy/strip/waveform/...），absPath 文件绝对路径。
 	ShouldDelete func(category, absPath string) bool
+	// Remove 将引用校验与物理删除放进调用方持有的同一个路径 lease。
+	Remove func(category, absPath string, expected os.FileInfo) (Disposition, error)
 }
+
+// Disposition 表示一个候选项的最终处理结果。
+type Disposition uint8
+
+const (
+	Protected Disposition = iota
+	Removed
+	Pending
+	Failed
+)
 
 // Result 是清理结果统计。
 type Result struct {
-	DeletedFiles  int                       `json:"deleted_files"`
-	FreedBytes    int64                     `json:"freed_bytes"`
-	EmergencyMode bool                      `json:"emergency_mode"`
-	Categories    map[string]CategoryStats  `json:"categories"`
+	ProtectedFiles        int                      `json:"protected_files"`
+	PendingFiles          int                      `json:"pending_files"`
+	FailedFiles           int                      `json:"failed_files"`
+	UploadStagingDeferred bool                     `json:"upload_staging_deferred,omitempty"`
+	DeletedFiles          int                      `json:"deleted_files"`
+	FreedBytes            int64                    `json:"freed_bytes"`
+	EmergencyMode         bool                     `json:"emergency_mode"`
+	Categories            map[string]CategoryStats `json:"categories"`
 	// Skipped 是否跳过清理（无需清理或配置无效）。
 	Skipped bool `json:"skipped,omitempty"`
 	// Reason 跳过或清理的原因，用于日志诊断。
@@ -77,6 +93,7 @@ type fileEntry struct {
 	size     int64
 	modTime  time.Time
 	category string
+	info     os.FileInfo
 }
 
 // Run 执行 LRU 清理。
@@ -165,7 +182,6 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 			usage.Total, cfg.CleanupThresholdBytes, usage.Free)
 		return result, nil
 	}
-
 	result.EmergencyMode = emergency
 	log.Printf("cleanup: start emergency=%v targetFree=%d usage=%d free=%d",
 		emergency, targetFree, usage.Total, usage.Free)
@@ -191,11 +207,27 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 		}
 		// 调用方校验（如 proxy 文件对应 source 仍在 DB 则跳过）
 		if cfg.ShouldDelete != nil && !cfg.ShouldDelete(c.category, c.absPath) {
+			result.ProtectedFiles++
 			continue
 		}
-		if rmErr := os.Remove(c.absPath); rmErr != nil {
-			// 文件不存在或权限错误，跳过不中断
-			log.Printf("cleanup: remove %q error: %v", c.absPath, rmErr)
+		outcome := Protected
+		if cfg.Remove != nil {
+			var err error
+			outcome, err = cfg.Remove(c.category, c.absPath, c.info)
+			if err != nil {
+				log.Printf("cleanup: retained candidate: %v", err)
+			}
+		}
+		switch outcome {
+		case Pending:
+			result.PendingFiles++
+			continue
+		case Failed:
+			result.FailedFiles++
+			continue
+		case Removed:
+		default:
+			result.ProtectedFiles++
 			continue
 		}
 		deleted += c.size
@@ -220,6 +252,7 @@ func Run(ctx context.Context, cfg Config) (result *Result, err error) {
 //  4. waveform/
 //  5. strip/
 //  6. proxy/
+//
 // uploads/ 不收集（永不清理）
 //
 // P1-BE-3: dataDir 已由 Run() 中 EvalSymlinks 解析为真实路径，
@@ -247,7 +280,7 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 			continue
 		}
 		_ = filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || info == nil || info.IsDir() {
+			if err != nil || info == nil || !info.Mode().IsRegular() {
 				return nil
 			}
 			// 路径穿越校验：确保文件在 dataDir 内（防御性，正常情况下不会越界）
@@ -269,6 +302,7 @@ func collectCandidates(ctx context.Context, dataDir string, emergency bool) []fi
 				size:     info.Size(),
 				modTime:  info.ModTime(),
 				category: cat,
+				info:     info,
 			})
 			return nil
 		})
@@ -299,8 +333,19 @@ func isPathWithinDir(path, dir string) bool {
 // ExtractSourceID 从文件名提取 source ID（如 "proxy/123.mp4" → 123）。
 // 失败返回 -1。供 api.go 的 ShouldDelete 回调使用。
 func ExtractSourceID(absPath, dataDir string) int64 {
-	rel, err := filepath.Rel(dataDir, absPath)
+	base, err := filepath.Abs(dataDir)
 	if err != nil {
+		return -1
+	}
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
+	}
+	absPath, err = filepath.Abs(absPath)
+	if err != nil {
+		return -1
+	}
+	rel, err := filepath.Rel(base, absPath)
+	if err != nil || !filepath.IsLocal(rel) {
 		return -1
 	}
 	// rel 形如 "proxy/123.mp4" 或 "strip/123/strip_001.jpg" 或 "waveform/123.json"
@@ -308,17 +353,34 @@ func ExtractSourceID(absPath, dataDir string) int64 {
 	if len(parts) < 2 {
 		return -1
 	}
-	// 第一级子目录是分类，第二级的第一段是 source ID
-	// 对于 strip/123/strip_001.jpg，parts[1]="123"
-	// 对于 proxy/123.mp4，parts[1]="123.mp4" 需要去掉扩展名
 	name := parts[1]
-	// 去掉扩展名（如有）
-	if idx := strings.IndexByte(name, '.'); idx > 0 {
-		name = name[:idx]
+	switch parts[0] {
+	case diskstat.CategoryProxy:
+		if len(parts) != 2 || !strings.HasSuffix(name, ".mp4") {
+			return -1
+		}
+		name = strings.TrimSuffix(strings.TrimSuffix(name, ".mp4"), "_480")
+	case diskstat.CategoryWaveform:
+		if len(parts) != 2 || !strings.HasSuffix(name, ".json") {
+			return -1
+		}
+		name = strings.TrimSuffix(name, ".json")
+	case diskstat.CategoryStrip:
+		if len(parts) < 3 {
+			return -1
+		}
+	default:
+		return -1
 	}
-	// 去掉质量后缀（如 "456_480" → "456"）
-	if idx := strings.IndexByte(name, '_'); idx > 0 {
-		name = name[:idx]
+	if id, task, ok := strings.Cut(name, "-import-"); ok {
+		// 任务产物格式为 <source>-import-<unix-nano>-<task>，其他版本名仍保留。
+		stamp, seq, valid := strings.Cut(task, "-")
+		stampID, stampErr := strconv.ParseInt(stamp, 10, 64)
+		seqID, seqErr := strconv.ParseUint(seq, 10, 64)
+		if !valid || stampErr != nil || stampID <= 0 || seqErr != nil || seqID == 0 {
+			return -1
+		}
+		name = id
 	}
 	id, err := strconv.ParseInt(name, 10, 64)
 	if err != nil {

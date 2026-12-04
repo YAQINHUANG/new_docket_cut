@@ -1,0 +1,1912 @@
+{
+  "rateBytesPerSecond": 307200,
+  "configuredLatencyMs": 260,
+  "deadlineMs": 300,
+  "unallocatedBytesAtDeadline": 12288,
+  "diagnostic": {
+    "network": {
+      "normal": {
+        "effectiveType": "4g",
+        "rtt": 100,
+        "downlink": 1.35,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 4,
+        "settings": {
+          "offline": false,
+          "latency": 0,
+          "downloadThroughput": -1,
+          "uploadThroughput": -1,
+          "connectionType": "ethernet"
+        }
+      },
+      "limited": {
+        "effectiveType": "4g",
+        "rtt": 250,
+        "downlink": 2.2,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 475.8999999985099,
+        "settings": {
+          "offline": false,
+          "latency": 260,
+          "downloadThroughput": 307200,
+          "uploadThroughput": 163840,
+          "connectionType": "cellular3g"
+        }
+      }
+    },
+    "atomTables": {
+      "/files/proxy/1.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 47387
+        },
+        "free": {
+          "start": 47419,
+          "size": 8
+        },
+        "mdat": {
+          "start": 47427,
+          "size": 700243
+        }
+      },
+      "/files/proxy/1_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 47391
+        },
+        "free": {
+          "start": 47423,
+          "size": 8
+        },
+        "mdat": {
+          "start": 47431,
+          "size": 674550
+        }
+      },
+      "/files/proxy/2.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 5991
+        },
+        "free": {
+          "start": 6023,
+          "size": 8
+        },
+        "mdat": {
+          "start": 6031,
+          "size": 90431
+        }
+      },
+      "/files/proxy/2_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 5995
+        },
+        "free": {
+          "start": 6027,
+          "size": 8
+        },
+        "mdat": {
+          "start": 6035,
+          "size": 87966
+        }
+      }
+    },
+    "limitedCases": [
+      {
+        "cache": "cold",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 1022.6000000014901,
+        "moovBytes": 47391,
+        "packets": 15,
+        "bytes": 1019,
+        "firstOffset": 96679,
+        "endOffsetExclusive": 105928,
+        "videoFrame": {
+          "beforeVisibleMs": 7.000146485865116,
+          "submitMs": 1015.599853515625,
+          "processingMs": 0.8
+        },
+        "download": [
+          {
+            "id": "171097.107",
+            "inFlight": false,
+            "startMs": 307.709716796875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-721980/721981",
+            "headerMs": 265.9720000010566,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 134342,
+            "firstChunkCoveringPacketEndMs": 924.359716796811
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 340.69999999925494,
+        "moovBytes": 47391,
+        "packets": 15,
+        "bytes": 1019,
+        "firstOffset": 96679,
+        "endOffsetExclusive": 105928,
+        "videoFrame": {
+          "beforeVisibleMs": 8.900195311754942,
+          "submitMs": 331.7998046875,
+          "processingMs": 1.7
+        },
+        "download": []
+      },
+      {
+        "cache": "cold",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 27.800000000745058,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 644,
+        "firstOffset": 126432,
+        "endOffsetExclusive": 127076,
+        "videoFrame": {
+          "beforeVisibleMs": 7.200146485120058,
+          "submitMs": 20.599853515625,
+          "processingMs": 1.2
+        },
+        "download": [
+          {
+            "id": "171097.107",
+            "inFlight": true,
+            "startMs": -801.790283203125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-721980/721981",
+            "headerMs": 265.9720000010566,
+            "alreadyAtActionBytes": 159842,
+            "atVisibleBytes": 168842,
+            "firstChunkCoveringPacketEndMs": -116.17828320199624
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 657.5,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 515,
+        "firstOffset": 347825,
+        "endOffsetExclusive": 348340,
+        "videoFrame": {
+          "beforeVisibleMs": 7.099853515625,
+          "submitMs": 650.400146484375,
+          "processingMs": 1.6
+        },
+        "download": [
+          {
+            "id": "171097.107",
+            "inFlight": true,
+            "startMs": -912.690185546875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-721980/721981",
+            "headerMs": 265.9720000010566,
+            "alreadyAtActionBytes": 197342,
+            "atVisibleBytes": 360842,
+            "firstChunkCoveringPacketEndMs": 608.1328144520521
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 393.30000000074506,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 520,
+        "firstOffset": 560393,
+        "endOffsetExclusive": 560913,
+        "videoFrame": {
+          "beforeVisibleMs": 2.400097656995058,
+          "submitMs": 390.89990234375,
+          "processingMs": 2.1
+        },
+        "download": [
+          {
+            "id": "171097.107",
+            "inFlight": true,
+            "startMs": -1594.59033203125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-721980/721981",
+            "headerMs": 265.9720000010566,
+            "alreadyAtActionBytes": 371342,
+            "atVisibleBytes": 375842,
+            "firstChunkCoveringPacketEndMs": null
+          },
+          {
+            "id": "171097.113",
+            "inFlight": false,
+            "startMs": 13.630859375,
+            "requestRange": "bytes=557056-",
+            "contentRange": "bytes 557056-721980/721981",
+            "headerMs": 264.44700000138255,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 35337,
+            "firstChunkCoveringPacketEndMs": 292.32985937359626
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 443.3999999985099,
+        "moovBytes": 5995,
+        "packets": 1,
+        "bytes": 134,
+        "firstOffset": 22198,
+        "endOffsetExclusive": 22332,
+        "videoFrame": {
+          "beforeVisibleMs": 6.899999998509884,
+          "submitMs": 436.5,
+          "processingMs": 1.7
+        },
+        "download": [
+          {
+            "id": "171097.116",
+            "inFlight": false,
+            "startMs": 11.16796875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-94000/94001",
+            "headerMs": 269.67100000183564,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 38345,
+            "firstChunkCoveringPacketEndMs": 382.34196875352063
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 26.599999997764826,
+        "moovBytes": 5995,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 53269,
+        "endOffsetExclusive": 53402,
+        "videoFrame": {
+          "beforeVisibleMs": 8.799951169639826,
+          "submitMs": 17.800048828125,
+          "processingMs": 1.2
+        },
+        "download": [
+          {
+            "id": "171097.116",
+            "inFlight": true,
+            "startMs": -524.33203125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-94000/94001",
+            "headerMs": 269.67100000183564,
+            "alreadyAtActionBytes": 69845,
+            "atVisibleBytes": 74345,
+            "firstChunkCoveringPacketEndMs": -50.304031249455875
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 10,
+        "visibleMs": 920.8999999985099,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 582,
+        "firstOffset": 185997,
+        "endOffsetExclusive": 186579,
+        "videoFrame": {
+          "beforeVisibleMs": 1.2999023422598839,
+          "submitMs": 919.60009765625,
+          "processingMs": 2
+        },
+        "download": [
+          {
+            "id": "171097.119",
+            "inFlight": false,
+            "startMs": 10.73291015625,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-721980/721981",
+            "headerMs": 266.7990000009013,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 197342,
+            "firstChunkCoveringPacketEndMs": 881.5069101589615
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 22.300000000745058,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 644,
+        "firstOffset": 126432,
+        "endOffsetExclusive": 127076,
+        "videoFrame": {
+          "beforeVisibleMs": 2.300000000745058,
+          "submitMs": 20.0,
+          "processingMs": 1.4
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 378.6000000014901,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 515,
+        "firstOffset": 347825,
+        "endOffsetExclusive": 348340,
+        "videoFrame": {
+          "beforeVisibleMs": 1.7999511733651161,
+          "submitMs": 376.800048828125,
+          "processingMs": 0.9
+        },
+        "download": [
+          {
+            "id": "171097.135",
+            "inFlight": false,
+            "startMs": 4.69677734375,
+            "requestRange": "bytes=327680-",
+            "contentRange": "bytes 327680-721980/721981",
+            "headerMs": 263.79200000155834,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 33837,
+            "firstChunkCoveringPacketEndMs": 335.8147773456294
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 401.69999999925494,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 520,
+        "firstOffset": 560393,
+        "endOffsetExclusive": 560913,
+        "videoFrame": {
+          "beforeVisibleMs": 7.699999999254942,
+          "submitMs": 394.0,
+          "processingMs": 0.8
+        },
+        "download": [
+          {
+            "id": "171097.135",
+            "inFlight": true,
+            "startMs": -445.403076171875,
+            "requestRange": "bytes=327680-",
+            "contentRange": "bytes 327680-721980/721981",
+            "headerMs": 263.79200000155834,
+            "alreadyAtActionBytes": 56337,
+            "atVisibleBytes": 57837,
+            "firstChunkCoveringPacketEndMs": null
+          },
+          {
+            "id": "171097.136",
+            "inFlight": false,
+            "startMs": 6.5009765625,
+            "requestRange": "bytes=557056-",
+            "contentRange": "bytes 557056-721980/721981",
+            "headerMs": 270.9849999992002,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 35337,
+            "firstChunkCoveringPacketEndMs": 290.7589765621815
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 41.69999999925494,
+        "moovBytes": 5995,
+        "packets": 1,
+        "bytes": 134,
+        "firstOffset": 22198,
+        "endOffsetExclusive": 22332,
+        "videoFrame": {
+          "beforeVisibleMs": 4.300097655504942,
+          "submitMs": 37.39990234375,
+          "processingMs": 1.7
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 23,
+        "moovBytes": 5995,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 53269,
+        "endOffsetExclusive": 53402,
+        "videoFrame": {
+          "beforeVisibleMs": 1.39990234375,
+          "submitMs": 21.60009765625,
+          "processingMs": 1.9
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 10,
+        "visibleMs": 20.5,
+        "moovBytes": 47391,
+        "packets": 1,
+        "bytes": 582,
+        "firstOffset": 185997,
+        "endOffsetExclusive": 186579,
+        "videoFrame": {
+          "beforeVisibleMs": 2.10009765625,
+          "submitMs": 18.39990234375,
+          "processingMs": 0.9
+        },
+        "download": []
+      }
+    ]
+  },
+  "compact-run": {
+    "network": {
+      "normal": {
+        "effectiveType": "4g",
+        "rtt": 100,
+        "downlink": 1.55,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 3.899999998509884,
+        "settings": {
+          "offline": false,
+          "latency": 0,
+          "downloadThroughput": -1,
+          "uploadThroughput": -1,
+          "connectionType": "ethernet"
+        }
+      },
+      "limited": {
+        "effectiveType": "4g",
+        "rtt": 300,
+        "downlink": 2.5,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 474.5,
+        "settings": {
+          "offline": false,
+          "latency": 260,
+          "downloadThroughput": 307200,
+          "uploadThroughput": 163840,
+          "connectionType": "cellular3g"
+        }
+      }
+    },
+    "atomTables": {
+      "/files/proxy/1.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 47387
+        },
+        "free": {
+          "start": 47419,
+          "size": 8
+        },
+        "mdat": {
+          "start": 47427,
+          "size": 700243
+        }
+      },
+      "/files/proxy/1_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 35363
+        },
+        "free": {
+          "start": 35395,
+          "size": 8
+        },
+        "mdat": {
+          "start": 35403,
+          "size": 560316
+        }
+      },
+      "/files/proxy/2.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 5991
+        },
+        "free": {
+          "start": 6023,
+          "size": 8
+        },
+        "mdat": {
+          "start": 6031,
+          "size": 90431
+        }
+      },
+      "/files/proxy/2_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 4767
+        },
+        "free": {
+          "start": 4799,
+          "size": 8
+        },
+        "mdat": {
+          "start": 4807,
+          "size": 54454
+        }
+      }
+    },
+    "limitedCases": [
+      {
+        "cache": "cold",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 902.8999999985099,
+        "moovBytes": 35363,
+        "packets": 15,
+        "bytes": 1033,
+        "firstOffset": 65401,
+        "endOffsetExclusive": 70894,
+        "videoFrame": {
+          "beforeVisibleMs": 6.399999998509884,
+          "submitMs": 896.5,
+          "processingMs": 0.2
+        },
+        "download": [
+          {
+            "id": "172433.107",
+            "inFlight": false,
+            "startMs": 304.650146484375,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 265.0360000006913,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 99842,
+            "firstChunkCoveringPacketEndMs": 803.7141464840097
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 332.5,
+        "moovBytes": 35363,
+        "packets": 15,
+        "bytes": 1033,
+        "firstOffset": 65401,
+        "endOffsetExclusive": 70894,
+        "videoFrame": {
+          "beforeVisibleMs": 2.39990234375,
+          "submitMs": 330.10009765625,
+          "processingMs": 0.2
+        },
+        "download": []
+      },
+      {
+        "cache": "cold",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 24.800000000745058,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 604,
+        "firstOffset": 84200,
+        "endOffsetExclusive": 84804,
+        "videoFrame": {
+          "beforeVisibleMs": 6.199902344495058,
+          "submitMs": 18.60009765625,
+          "processingMs": 0.4
+        },
+        "download": [
+          {
+            "id": "172433.107",
+            "inFlight": true,
+            "startMs": -656.849853515625,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 265.0360000006913,
+            "alreadyAtActionBytes": 114842,
+            "atVisibleBytes": 125342,
+            "firstChunkCoveringPacketEndMs": -114.02985351686948
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 586,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 514,
+        "firstOffset": 270562,
+        "endOffsetExclusive": 271076,
+        "videoFrame": {
+          "beforeVisibleMs": 1.89990234375,
+          "submitMs": 584.10009765625,
+          "processingMs": 1.1
+        },
+        "download": [
+          {
+            "id": "172433.107",
+            "inFlight": true,
+            "startMs": -766.349853515625,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 265.0360000006913,
+            "alreadyAtActionBytes": 152342,
+            "atVisibleBytes": 296342,
+            "firstChunkCoveringPacketEndMs": 503.72114648338174
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 446.5,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 501,
+        "firstOffset": 456488,
+        "endOffsetExclusive": 456989,
+        "videoFrame": {
+          "beforeVisibleMs": 2.400146484375,
+          "submitMs": 444.099853515625,
+          "processingMs": 0.4
+        },
+        "download": [
+          {
+            "id": "172433.107",
+            "inFlight": true,
+            "startMs": -1443.949951171875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 265.0360000006913,
+            "alreadyAtActionBytes": 324842,
+            "atVisibleBytes": 459842,
+            "firstChunkCoveringPacketEndMs": 436.0960488265264
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 431.0999999977648,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 14763,
+        "endOffsetExclusive": 14896,
+        "videoFrame": {
+          "beforeVisibleMs": 1.5001464821398258,
+          "submitMs": 429.599853515625,
+          "processingMs": 0.9
+        },
+        "download": [
+          {
+            "id": "172433.115",
+            "inFlight": false,
+            "startMs": 10.916015625,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-59260/59261",
+            "headerMs": 266.95399999880465,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 36845,
+            "firstChunkCoveringPacketEndMs": 360.18301562278066
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 33.400000002235174,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 132,
+        "firstOffset": 32625,
+        "endOffsetExclusive": 32757,
+        "videoFrame": {
+          "beforeVisibleMs": 2.200048830360174,
+          "submitMs": 31.199951171875,
+          "processingMs": 0.8
+        },
+        "download": []
+      },
+      {
+        "cache": "cold",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 10,
+        "visibleMs": 820.5999999977648,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 532,
+        "firstOffset": 130887,
+        "endOffsetExclusive": 131419,
+        "videoFrame": {
+          "beforeVisibleMs": 2.599999997764826,
+          "submitMs": 818.0,
+          "processingMs": 0.8
+        },
+        "download": [
+          {
+            "id": "172433.118",
+            "inFlight": false,
+            "startMs": 10.798095703125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 273.9389999987907,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 164620,
+            "firstChunkCoveringPacketEndMs": 713.8250957026903
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 20.600000001490116,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 604,
+        "firstOffset": 84200,
+        "endOffsetExclusive": 84804,
+        "videoFrame": {
+          "beforeVisibleMs": 1.3998046889901161,
+          "submitMs": 19.2001953125,
+          "processingMs": 0.6
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 378.8999999985099,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 514,
+        "firstOffset": 270562,
+        "endOffsetExclusive": 271076,
+        "videoFrame": {
+          "beforeVisibleMs": 1.7000488266348839,
+          "submitMs": 377.199951171875,
+          "processingMs": 0.4
+        },
+        "download": [
+          {
+            "id": "172433.134",
+            "inFlight": false,
+            "startMs": 4.402099609375,
+            "requestRange": "bytes=262144-",
+            "contentRange": "bytes 262144-595718/595719",
+            "headerMs": 265.5930000000808,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 33837,
+            "firstChunkCoveringPacketEndMs": 298.47409960997174
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 475.79999999701977,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 501,
+        "firstOffset": 456488,
+        "endOffsetExclusive": 456989,
+        "videoFrame": {
+          "beforeVisibleMs": 5.700146481394768,
+          "submitMs": 470.099853515625,
+          "processingMs": 0.5
+        },
+        "download": [
+          {
+            "id": "172433.134",
+            "inFlight": true,
+            "startMs": -440.39794921875,
+            "requestRange": "bytes=262144-",
+            "contentRange": "bytes 262144-595718/595719",
+            "headerMs": 265.5930000000808,
+            "alreadyAtActionBytes": 53337,
+            "atVisibleBytes": 197337,
+            "firstChunkCoveringPacketEndMs": 464.0650507801911
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 28.600000001490116,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 14763,
+        "endOffsetExclusive": 14896,
+        "videoFrame": {
+          "beforeVisibleMs": 2.600000001490116,
+          "submitMs": 26.0,
+          "processingMs": 0.4
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 24.400000002235174,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 132,
+        "firstOffset": 32625,
+        "endOffsetExclusive": 32757,
+        "videoFrame": {
+          "beforeVisibleMs": 2.099951174110174,
+          "submitMs": 22.300048828125,
+          "processingMs": 0.6
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 10,
+        "visibleMs": 29.600000001490116,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 532,
+        "firstOffset": 130887,
+        "endOffsetExclusive": 131419,
+        "videoFrame": {
+          "beforeVisibleMs": 2.600000001490116,
+          "submitMs": 27.0,
+          "processingMs": 0.7
+        },
+        "download": []
+      }
+    ]
+  },
+  "retain-run": {
+    "network": {
+      "normal": {
+        "effectiveType": "4g",
+        "rtt": 100,
+        "downlink": 1.6,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 3.300000000745058,
+        "settings": {
+          "offline": false,
+          "latency": 0,
+          "downloadThroughput": -1,
+          "uploadThroughput": -1,
+          "connectionType": "ethernet"
+        }
+      },
+      "limited": {
+        "effectiveType": "4g",
+        "rtt": 300,
+        "downlink": 2.6,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 543.1000000014901,
+        "settings": {
+          "offline": false,
+          "latency": 260,
+          "downloadThroughput": 307200,
+          "uploadThroughput": 163840,
+          "connectionType": "cellular3g"
+        }
+      }
+    },
+    "atomTables": {
+      "/files/proxy/1.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 47387
+        },
+        "free": {
+          "start": 47419,
+          "size": 8
+        },
+        "mdat": {
+          "start": 47427,
+          "size": 700243
+        }
+      },
+      "/files/proxy/1_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 35363
+        },
+        "free": {
+          "start": 35395,
+          "size": 8
+        },
+        "mdat": {
+          "start": 35403,
+          "size": 560316
+        }
+      },
+      "/files/proxy/2.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 5991
+        },
+        "free": {
+          "start": 6023,
+          "size": 8
+        },
+        "mdat": {
+          "start": 6031,
+          "size": 90431
+        }
+      },
+      "/files/proxy/2_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 4767
+        },
+        "free": {
+          "start": 4799,
+          "size": 8
+        },
+        "mdat": {
+          "start": 4807,
+          "size": 54454
+        }
+      }
+    },
+    "limitedCases": [
+      {
+        "cache": "cold",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 1143.8999999985099,
+        "moovBytes": 47387,
+        "packets": 15,
+        "bytes": 1230,
+        "firstOffset": 97720,
+        "endOffsetExclusive": 107180,
+        "videoFrame": {
+          "beforeVisibleMs": 13.599951170384884,
+          "submitMs": 1130.300048828125,
+          "processingMs": 3.3
+        },
+        "download": [
+          {
+            "id": "174875.106",
+            "inFlight": false,
+            "startMs": 304.990966796875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-747669/747670",
+            "headerMs": 265.89099999910104,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 135842,
+            "firstChunkCoveringPacketEndMs": 1033.624966796022
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 334.69999999925494,
+        "moovBytes": 47387,
+        "packets": 15,
+        "bytes": 1230,
+        "firstOffset": 97720,
+        "endOffsetExclusive": 107180,
+        "videoFrame": {
+          "beforeVisibleMs": 4.699999999254942,
+          "submitMs": 330.0,
+          "processingMs": 1.3
+        },
+        "download": []
+      },
+      {
+        "cache": "cold",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 5,
+        "visibleMs": 24.300000000745058,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 662,
+        "firstOffset": 128171,
+        "endOffsetExclusive": 128833,
+        "videoFrame": {
+          "beforeVisibleMs": 6.200146485120058,
+          "submitMs": 18.099853515625,
+          "processingMs": 5.2
+        },
+        "download": [
+          {
+            "id": "174875.106",
+            "inFlight": true,
+            "startMs": -890.4091796875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-747669/747670",
+            "headerMs": 265.89099999910104,
+            "alreadyAtActionBytes": 152342,
+            "atVisibleBytes": 161342,
+            "firstChunkCoveringPacketEndMs": -88.70917968751746
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 25,
+        "visibleMs": 390.79999999701977,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 648,
+        "firstOffset": 357389,
+        "endOffsetExclusive": 358037,
+        "videoFrame": {
+          "beforeVisibleMs": 7.699902340769768,
+          "submitMs": 383.10009765625,
+          "processingMs": 3.5
+        },
+        "download": [
+          {
+            "id": "174875.106",
+            "inFlight": true,
+            "startMs": -999.80908203125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-747669/747670",
+            "headerMs": 265.89099999910104,
+            "alreadyAtActionBytes": 189842,
+            "atVisibleBytes": 191342,
+            "firstChunkCoveringPacketEndMs": null
+          },
+          {
+            "id": "174875.112",
+            "inFlight": false,
+            "startMs": 5.517822265625,
+            "requestRange": "bytes=327680-",
+            "contentRange": "bytes 327680-747669/747670",
+            "headerMs": 265.5960000010964,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 33837,
+            "firstChunkCoveringPacketEndMs": 367.77782226732234
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 45,
+        "visibleMs": 420.4000000022352,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 642,
+        "firstOffset": 579240,
+        "endOffsetExclusive": 579882,
+        "videoFrame": {
+          "beforeVisibleMs": 14.900000002235174,
+          "submitMs": 405.5,
+          "processingMs": 4.1000000000000005
+        },
+        "download": [
+          {
+            "id": "174875.112",
+            "inFlight": true,
+            "startMs": -432.082275390625,
+            "requestRange": "bytes=327680-",
+            "contentRange": "bytes 327680-747669/747670",
+            "headerMs": 265.5960000010964,
+            "alreadyAtActionBytes": 50337,
+            "atVisibleBytes": 53337,
+            "firstChunkCoveringPacketEndMs": null
+          },
+          {
+            "id": "174875.113",
+            "inFlight": false,
+            "startMs": 7.344970703125,
+            "requestRange": "bytes=557056-",
+            "contentRange": "bytes 557056-747669/747670",
+            "headerMs": 270.3770000007353,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 39837,
+            "firstChunkCoveringPacketEndMs": 350.83697070309427
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2.mp4",
+        "mediaTime": 1,
+        "visibleMs": 518.5999999977648,
+        "moovBytes": 5991,
+        "packets": 1,
+        "bytes": 223,
+        "firstOffset": 22622,
+        "endOffsetExclusive": 22845,
+        "videoFrame": {
+          "beforeVisibleMs": 18.799951169639826,
+          "submitMs": 499.800048828125,
+          "processingMs": 15.8
+        },
+        "download": [
+          {
+            "id": "174875.116",
+            "inFlight": false,
+            "startMs": 12.47998046875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-96461/96462",
+            "headerMs": 280.00800000154413,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 56345,
+            "firstChunkCoveringPacketEndMs": 389.8689804698806
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2.mp4",
+        "mediaTime": 3,
+        "visibleMs": 27.700000002980232,
+        "moovBytes": 5991,
+        "packets": 1,
+        "bytes": 223,
+        "firstOffset": 54508,
+        "endOffsetExclusive": 54731,
+        "videoFrame": {
+          "beforeVisibleMs": 11.300097659230232,
+          "submitMs": 16.39990234375,
+          "processingMs": 7.8
+        },
+        "download": [
+          {
+            "id": "174875.116",
+            "inFlight": true,
+            "startMs": -579.1201171875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-96461/96462",
+            "headerMs": 280.00800000154413,
+            "alreadyAtActionBytes": 84845,
+            "atVisibleBytes": 89345,
+            "firstChunkCoveringPacketEndMs": -95.44311718732934
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 10,
+        "visibleMs": 931.1999999992549,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 623,
+        "firstOffset": 189481,
+        "endOffsetExclusive": 190104,
+        "videoFrame": {
+          "beforeVisibleMs": 4.099902343004942,
+          "submitMs": 927.10009765625,
+          "processingMs": 3.8
+        },
+        "download": [
+          {
+            "id": "174875.119",
+            "inFlight": false,
+            "startMs": 19.255126953125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-747669/747670",
+            "headerMs": 262.975000001461,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 198976,
+            "firstChunkCoveringPacketEndMs": 902.1981269536482
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 5,
+        "visibleMs": 32.19999999925494,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 662,
+        "firstOffset": 128171,
+        "endOffsetExclusive": 128833,
+        "videoFrame": {
+          "beforeVisibleMs": 3.299853514879942,
+          "submitMs": 28.900146484375,
+          "processingMs": 3.3
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 25,
+        "visibleMs": 15.599999997764826,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 648,
+        "firstOffset": 357389,
+        "endOffsetExclusive": 358037,
+        "videoFrame": {
+          "beforeVisibleMs": 5.499902341514826,
+          "submitMs": 10.10009765625,
+          "processingMs": 3.1
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 45,
+        "visibleMs": 31.5,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 642,
+        "firstOffset": 579240,
+        "endOffsetExclusive": 579882,
+        "videoFrame": {
+          "beforeVisibleMs": 3.0,
+          "submitMs": 28.5,
+          "processingMs": 2.3
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2.mp4",
+        "mediaTime": 1,
+        "visibleMs": 38,
+        "moovBytes": 5991,
+        "packets": 1,
+        "bytes": 223,
+        "firstOffset": 22622,
+        "endOffsetExclusive": 22845,
+        "videoFrame": {
+          "beforeVisibleMs": 4.10009765625,
+          "submitMs": 33.89990234375,
+          "processingMs": 3
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2.mp4",
+        "mediaTime": 3,
+        "visibleMs": 12.399999998509884,
+        "moovBytes": 5991,
+        "packets": 1,
+        "bytes": 223,
+        "firstOffset": 54508,
+        "endOffsetExclusive": 54731,
+        "videoFrame": {
+          "beforeVisibleMs": 4.200048826634884,
+          "submitMs": 8.199951171875,
+          "processingMs": 3.9
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 10,
+        "kind": "cross",
+        "source": "/files/proxy/1.mp4",
+        "mediaTime": 10,
+        "visibleMs": 48.600000001490116,
+        "moovBytes": 47387,
+        "packets": 1,
+        "bytes": 623,
+        "firstOffset": 189481,
+        "endOffsetExclusive": 190104,
+        "videoFrame": {
+          "beforeVisibleMs": 3.100000001490116,
+          "submitMs": 45.5,
+          "processingMs": 3.5
+        },
+        "download": []
+      }
+    ]
+  },
+  "final-performance": {
+    "network": {
+      "normal": {
+        "effectiveType": "4g",
+        "rtt": 100,
+        "downlink": 1.6,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 3,
+        "settings": {
+          "offline": false,
+          "latency": 0,
+          "downloadThroughput": -1,
+          "uploadThroughput": -1,
+          "connectionType": "ethernet"
+        }
+      },
+      "limited": {
+        "effectiveType": "4g",
+        "rtt": 300,
+        "downlink": 2.6,
+        "status": 206,
+        "bytes": 65536,
+        "ms": 476.79999999701977,
+        "settings": {
+          "offline": false,
+          "latency": 260,
+          "downloadThroughput": 307200,
+          "uploadThroughput": 163840,
+          "connectionType": "cellular3g"
+        }
+      }
+    },
+    "atomTables": {
+      "/files/proxy/1.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 47387
+        },
+        "free": {
+          "start": 47419,
+          "size": 8
+        },
+        "mdat": {
+          "start": 47427,
+          "size": 700243
+        }
+      },
+      "/files/proxy/1_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 35363
+        },
+        "free": {
+          "start": 35395,
+          "size": 8
+        },
+        "mdat": {
+          "start": 35403,
+          "size": 560316
+        }
+      },
+      "/files/proxy/2.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 5991
+        },
+        "free": {
+          "start": 6023,
+          "size": 8
+        },
+        "mdat": {
+          "start": 6031,
+          "size": 90431
+        }
+      },
+      "/files/proxy/2_480.mp4": {
+        "ftyp": {
+          "start": 0,
+          "size": 32
+        },
+        "moov": {
+          "start": 32,
+          "size": 4767
+        },
+        "free": {
+          "start": 4799,
+          "size": 8
+        },
+        "mdat": {
+          "start": 4807,
+          "size": 54454
+        }
+      }
+    },
+    "limitedCases": [
+      {
+        "cache": "cold",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 900.5,
+        "moovBytes": 35363,
+        "packets": 15,
+        "bytes": 1033,
+        "firstOffset": 65401,
+        "endOffsetExclusive": 70894,
+        "videoFrame": {
+          "beforeVisibleMs": 1.60009765625,
+          "submitMs": 898.89990234375,
+          "processingMs": 0.2
+        },
+        "download": [
+          {
+            "id": "176423.108",
+            "inFlight": false,
+            "startMs": 305.8310546875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 264.5699999993667,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 99842,
+            "firstChunkCoveringPacketEndMs": 804.3480546874925
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 3.5833333333333335,
+        "kind": "open",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 3.56,
+        "visibleMs": 329.8999999985099,
+        "moovBytes": 35363,
+        "packets": 15,
+        "bytes": 1033,
+        "firstOffset": 65401,
+        "endOffsetExclusive": 70894,
+        "videoFrame": {
+          "beforeVisibleMs": 2.199804686009884,
+          "submitMs": 327.7001953125,
+          "processingMs": 0.3
+        },
+        "download": []
+      },
+      {
+        "cache": "cold",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 22.199999999254942,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 604,
+        "firstOffset": 84200,
+        "endOffsetExclusive": 84804,
+        "videoFrame": {
+          "beforeVisibleMs": 1.999804686754942,
+          "submitMs": 20.2001953125,
+          "processingMs": 1.3
+        },
+        "download": [
+          {
+            "id": "176423.108",
+            "inFlight": true,
+            "startMs": -652.96875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 264.5699999993667,
+            "alreadyAtActionBytes": 114842,
+            "atVisibleBytes": 123842,
+            "firstChunkCoveringPacketEndMs": -110.82475000090199
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 589,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 514,
+        "firstOffset": 270562,
+        "endOffsetExclusive": 271076,
+        "videoFrame": {
+          "beforeVisibleMs": 1.5,
+          "submitMs": 587.5,
+          "processingMs": 0.5
+        },
+        "download": [
+          {
+            "id": "176423.108",
+            "inFlight": true,
+            "startMs": -762.368896484375,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 264.5699999993667,
+            "alreadyAtActionBytes": 150572,
+            "atVisibleBytes": 295548,
+            "firstChunkCoveringPacketEndMs": 507.73910351260565
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 446,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 501,
+        "firstOffset": 456488,
+        "endOffsetExclusive": 456989,
+        "videoFrame": {
+          "beforeVisibleMs": 3.0,
+          "submitMs": 443.0,
+          "processingMs": 0.9
+        },
+        "download": [
+          {
+            "id": "176423.108",
+            "inFlight": true,
+            "startMs": -1439.6689453125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-595718/595719",
+            "headerMs": 264.5699999993667,
+            "alreadyAtActionBytes": 322548,
+            "atVisibleBytes": 460024,
+            "firstChunkCoveringPacketEndMs": 433.3350546848087
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 441.8999999985099,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 14763,
+        "endOffsetExclusive": 14896,
+        "videoFrame": {
+          "beforeVisibleMs": 6.299902342259884,
+          "submitMs": 435.60009765625,
+          "processingMs": 0.6
+        },
+        "download": [
+          {
+            "id": "176423.116",
+            "inFlight": false,
+            "startMs": 13.9150390625,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-59260/59261",
+            "headerMs": 267.72799999889685,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 36845,
+            "firstChunkCoveringPacketEndMs": 363.67703906050883
+          }
+        ]
+      },
+      {
+        "cache": "cold",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 21.299999997019768,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 132,
+        "firstOffset": 32625,
+        "endOffsetExclusive": 32757,
+        "videoFrame": {
+          "beforeVisibleMs": 6.600048825144768,
+          "submitMs": 14.699951171875,
+          "processingMs": 0.9
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 5,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 5,
+        "visibleMs": 20,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 604,
+        "firstOffset": 84200,
+        "endOffsetExclusive": 84804,
+        "videoFrame": {
+          "beforeVisibleMs": 1.39990234375,
+          "submitMs": 18.60009765625,
+          "processingMs": 0.7
+        },
+        "download": []
+      },
+      {
+        "cache": "warm",
+        "target": 25,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 25,
+        "visibleMs": 385.4000000022352,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 514,
+        "firstOffset": 270562,
+        "endOffsetExclusive": 271076,
+        "videoFrame": {
+          "beforeVisibleMs": 4.400000002235174,
+          "submitMs": 381.0,
+          "processingMs": 0.5
+        },
+        "download": [
+          {
+            "id": "176423.135",
+            "inFlight": false,
+            "startMs": 6.0087890625,
+            "requestRange": "bytes=262144-",
+            "contentRange": "bytes 262144-595718/595719",
+            "headerMs": 265.65999999729684,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 33837,
+            "firstChunkCoveringPacketEndMs": 299.78078905976145
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 45,
+        "kind": "same",
+        "source": "/files/proxy/1_480.mp4",
+        "mediaTime": 45,
+        "visibleMs": 461.5,
+        "moovBytes": 35363,
+        "packets": 1,
+        "bytes": 501,
+        "firstOffset": 456488,
+        "endOffsetExclusive": 456989,
+        "videoFrame": {
+          "beforeVisibleMs": 1.800048828125,
+          "submitMs": 459.699951171875,
+          "processingMs": 0.4
+        },
+        "download": [
+          {
+            "id": "176423.135",
+            "inFlight": true,
+            "startMs": -451.191162109375,
+            "requestRange": "bytes=262144-",
+            "contentRange": "bytes 262144-595718/595719",
+            "headerMs": 265.65999999729684,
+            "alreadyAtActionBytes": 56337,
+            "atVisibleBytes": 197337,
+            "firstChunkCoveringPacketEndMs": 453.67383789105224
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 61,
+        "kind": "cross",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 1,
+        "visibleMs": 402.3999999985099,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 133,
+        "firstOffset": 14763,
+        "endOffsetExclusive": 14896,
+        "videoFrame": {
+          "beforeVisibleMs": 1.7999023422598839,
+          "submitMs": 400.60009765625,
+          "processingMs": 1.6
+        },
+        "download": [
+          {
+            "id": "176423.139",
+            "inFlight": false,
+            "startMs": 7.126220703125,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-59260/59261",
+            "headerMs": 267.4509999997099,
+            "alreadyAtActionBytes": 0,
+            "atVisibleBytes": 38345,
+            "firstChunkCoveringPacketEndMs": 323.2342207058391
+          }
+        ]
+      },
+      {
+        "cache": "warm",
+        "target": 63,
+        "kind": "same",
+        "source": "/files/proxy/2_480.mp4",
+        "mediaTime": 3,
+        "visibleMs": 18.199999999254942,
+        "moovBytes": 4767,
+        "packets": 1,
+        "bytes": 132,
+        "firstOffset": 32625,
+        "endOffsetExclusive": 32757,
+        "videoFrame": {
+          "beforeVisibleMs": 1.399951171129942,
+          "submitMs": 16.800048828125,
+          "processingMs": 11.4
+        },
+        "download": [
+          {
+            "id": "176423.139",
+            "inFlight": true,
+            "startMs": -443.57373046875,
+            "requestRange": "bytes=0-",
+            "contentRange": "bytes 0-59260/59261",
+            "headerMs": 267.4509999997099,
+            "alreadyAtActionBytes": 53345,
+            "atVisibleBytes": 59261,
+            "firstChunkCoveringPacketEndMs": -68.78673046809854
+          }
+        ]
+      }
+    ]
+  }
+}

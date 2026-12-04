@@ -87,7 +87,7 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 
 ## 待用户真机补充（v1.0 发布后）
 
-用户在 v1.0 发布后可通过 Tailscale 访问 `http://100.126.76.54:8080` 进行真机测试，按 spec §2.2 通过判定补充以下数据：
+用户在 v1.0 发布后可通过 Tailscale 访问 `http://{tailscale-ip}:8080` 进行真机测试，按 spec §2.2 通过判定补充以下数据：
 
 - [ ] 双指缩放：连续 5 次缩放无画面跳变，缩放比例响应 < 100ms
 - [ ] 长按拖动：长按 300ms 出现拖动反馈，松手位置准确
@@ -124,7 +124,7 @@ npx tsx perf/bench-touch.ts --base-url http://localhost:8080 --project-id 20
 **运行时间**: 2026-07-06T03:19:49.845Z
 **base-url**: <http://localhost:8080>
 **project-id**: 20
-**录屏路径**: E:\Qin\ai\new_docket_cut\docs\perf\recordings\<<page@3954e70385cd13b6f00aa7ee3759b458.webm>>
+**录屏路径**: {repo}\docs\perf\recordings\<<page@3954e70385cd13b6f00aa7ee3759b458.webm>>
 
 | 用例 | 通过 | 详情 |
 |------|------|------|

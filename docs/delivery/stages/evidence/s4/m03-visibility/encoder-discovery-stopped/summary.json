@@ -1,0 +1,200 @@
+{
+  "mode": "m03",
+  "gesture": "none-during-measurement",
+  "browser": "156.0.8078.79",
+  "profile": {
+    "offline": false,
+    "latency": 260,
+    "downloadThroughput": 307200,
+    "uploadThroughput": 163840,
+    "connectionType": "cellular3g"
+  },
+  "deadlineMs": 5000,
+  "calibration": {
+    "bytes": 65536,
+    "ms": 473.90000000037253,
+    "rtt": 250,
+    "downlink": 2.4
+  },
+  "errors": [
+    "Error: synthetic export encoder could not be identified\n    at checkExportCpu (file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:568:13)\n    at async file://$CHECKOUT/web/scripts/s4-cache-acceptance/browser.mjs:684:22"
+  ],
+  "jobs": [
+    {
+      "at": 1795987313912,
+      "id": 1,
+      "status": "running"
+    }
+  ],
+  "measurement": "foreground-continuity",
+  "workerMode": "blocked",
+  "workerStartup": null,
+  "workerCalibration": null,
+  "mediaCalibration": {
+    "path": "/files/proxy/4_480.mp4",
+    "at": 1795987306735.6,
+    "ms": 475.39990234375,
+    "bytes": 65536,
+    "status": 206,
+    "range": "bytes 0-65535/2712204"
+  },
+  "playbackBudget": {
+    "startupMs": 5000,
+    "windowMs": 8000,
+    "sampleMs": 200,
+    "maxGapMs": 600,
+    "repeats": 2
+  },
+  "cpuPlan": {
+    "arms": [
+      "inherited",
+      "one-cpu",
+      "one-cpu",
+      "inherited"
+    ],
+    "encoderWaitMs": 35000,
+    "settleMs": 4000,
+    "exposureIntervalMs": 400,
+    "exposureMaxCostMs": 35,
+    "minimumCpuDifference": 1
+  },
+  "profileQualified": true,
+  "mediaCalibrationRequest": "45238.153",
+  "rows": [
+    {
+      "kind": "play-anchor",
+      "load": "idle",
+      "ident": 3,
+      "frame": 80,
+      "sliderTime": "51.216998364640226",
+      "repeat": 0,
+      "loadObserved": "idle",
+      "outcome": "visible",
+      "visibleMs": 1507.0,
+      "loadingMs": 3.6,
+      "firstUpdateMs": 3.1,
+      "loadingOnFirstUpdate": true,
+      "noticeAfterPresentation": false,
+      "newMediaDuringDrag": [],
+      "class": "miss",
+      "pairObserved": "cross",
+      "dragMs": 195.5,
+      "bufferedAtRelease": false,
+      "transfers": [
+        {
+          "id": "45238.165",
+          "targetSpanBytesDuringAction": 8359,
+          "requestOffsetMs": 795.56,
+          "headersOffsetMs": 1064.45,
+          "targetPacketEndOffsetMs": 1239.03
+        }
+      ],
+      "targetPacketSpan": [
+        509503,
+        517862
+      ],
+      "requests": {
+        "oldInFlight": [],
+        "nativeOldContinuation": [],
+        "heldOtherStarts": [],
+        "heldApplicationEvents": [],
+        "cancelledAfterRelease": [
+          "45238.160",
+          "45238.163"
+        ],
+        "releasedTargetStarts": [
+          "45238.165"
+        ],
+        "releasedTargetTransfers": [
+          "45238.165"
+        ],
+        "releasedOtherStarts": [
+          "45238.163",
+          "45238.164"
+        ],
+        "heldTimelineStarts": []
+      },
+      "rangeAttribution": {
+        "held": [],
+        "preparation": [
+          {
+            "id": "45238.160",
+            "offsetMs": -267.86,
+            "path": "/files/proxy/1_480.mp4",
+            "isTargetPath": false,
+            "isOldActivePath": true,
+            "oldActiveElement": 3,
+            "oldActiveGeneration": 1,
+            "range": "bytes=0-",
+            "firstByteInsideTargetSpan": false,
+            "priorId": null,
+            "offsetFromPriorReceivedEnd": null,
+            "appEvents": [
+              {
+                "event": "active source",
+                "at": 1795987307556.6,
+                "time": 0,
+                "state": 0,
+                "pathname": "/files/proxy/1_480.mp4",
+                "preload": "metadata",
+                "element": 3,
+                "generation": 0,
+                "path": null,
+                "src": "/files/proxy/1_480.mp4"
+              }
+            ],
+            "nativeEvents": [],
+            "attribution": "application-action-nearby"
+          }
+        ]
+      },
+      "strictHeldNetwork": "PASS"
+    }
+  ],
+  "statistics": {},
+  "playback": [
+    {
+      "load": "export",
+      "complexity": "textured",
+      "ident": null,
+      "repeat": 0,
+      "workerBefore": null,
+      "workerAfter": null,
+      "arm": "inherited",
+      "loadObserved": "incomplete",
+      "verdict": "INCOMPARABLE",
+      "reasons": [
+        "encoder-not-found"
+      ]
+    }
+  ],
+  "screenshotProof": [
+    {
+      "file": "attempt-1-before.png",
+      "levels": [
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        255,
+        0,
+        0,
+        0,
+        255,
+        255,
+        2
+      ],
+      "actual": [
+        3,
+        80
+      ],
+      "expected": [
+        3,
+        80
+      ],
+      "match": true
+    }
+  ]
+}

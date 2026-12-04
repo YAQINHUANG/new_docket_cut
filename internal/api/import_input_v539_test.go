@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1225,6 +1226,7 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		payload []byte
 		err     error
 	}
+	const originalFilename = "海边日落.mp4"
 	const uploadCount = 16
 	results := make(chan uploadResult, uploadCount)
 	start := make(chan struct{})
@@ -1238,7 +1240,7 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		payload := bytes.Repeat([]byte{byte(i + 1)}, 64*1024)
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
-		part, createErr := form.CreateFormFile("file", "same-name.mp4")
+		part, createErr := form.CreateFormFile("file", originalFilename)
 		if createErr != nil {
 			t.Fatalf("create multipart file %d: %v", i, createErr)
 		}
@@ -1285,6 +1287,9 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 		if result.source.Path == "" {
 			t.Fatal("upload response returned empty source path")
 		}
+		if result.source.DisplayName != originalFilename {
+			t.Errorf("upload display name = %q, want %q", result.source.DisplayName, originalFilename)
+		}
 		if _, exists := seenPaths[result.source.Path]; exists {
 			t.Fatalf("concurrent same-name uploads reused path %q", result.source.Path)
 		}
@@ -1297,6 +1302,23 @@ func TestUploadSourceConcurrentSameNameUsesDistinctPaths(t *testing.T) {
 			t.Fatalf("uploaded source %q content was bound to another request", result.source.Path)
 		}
 	}
+	for _, project := range []*store.Project{projectA, projectB} {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/projects/%d/sources", project.ID), nil)
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		var response struct {
+			Sources []store.Source `json:"sources"`
+		}
+		if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &response) != nil || len(response.Sources) != uploadCount/2 {
+			t.Fatalf("list uploaded sources status=%d count=%d: %s", recorder.Code, len(response.Sources), recorder.Body)
+		}
+		for _, item := range response.Sources {
+			if item.ProjectID != project.ID || item.DisplayName != originalFilename {
+				t.Errorf("refreshed source did not keep project and original filename: %+v", item)
+			}
+		}
+	}
 }
 
 type closeStoreOnRefreshLocker struct {
@@ -1304,8 +1326,13 @@ type closeStoreOnRefreshLocker struct {
 	once  sync.Once
 }
 
-func (l *closeStoreOnRefreshLocker) Acquire(int64, string) (bool, string) { return true, "" }
-func (l *closeStoreOnRefreshLocker) Release(int64, string)                {}
+func (l *closeStoreOnRefreshLocker) Acquire(int64, string) (bool, time.Time) {
+	return true, time.Time{}
+}
+func (*closeStoreOnRefreshLocker) Conflict(int64, string) (bool, time.Time) {
+	return false, time.Time{}
+}
+func (l *closeStoreOnRefreshLocker) Release(int64, string) {}
 func (l *closeStoreOnRefreshLocker) Refresh(int64, string) {
 	l.once.Do(func() { _ = l.store.Close() })
 }
@@ -1554,7 +1581,7 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancel(t *testing.T) {
 	defer cancel()
 	reader := &blockingClosableReader{started: make(chan struct{}), closed: make(chan struct{})}
 	result := make(chan error, 1)
-	go func() { result <- copyExportSourceReader(ctx, nil, reader, io.Discard, "") }()
+	go func() { _, err := copyExportSourceReader(ctx, nil, reader, io.Discard, ""); result <- err }()
 	select {
 	case <-reader.started:
 	case <-time.After(time.Second):
@@ -1581,7 +1608,7 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancelChannel(t *testing.T) 
 	cancelCh := make(chan struct{})
 	reader := &blockingClosableReader{started: make(chan struct{}), closed: make(chan struct{})}
 	result := make(chan error, 1)
-	go func() { result <- copyExportSourceReader(ctx, cancelCh, reader, io.Discard, "") }()
+	go func() { _, err := copyExportSourceReader(ctx, cancelCh, reader, io.Discard, ""); result <- err }()
 	select {
 	case <-reader.started:
 	case <-time.After(time.Second):
@@ -1605,6 +1632,11 @@ func TestCopyExportSourceReaderClosesBlockedReaderOnCancelChannel(t *testing.T) 
 
 // TestExportFallsBackToProxyWhenSourceContentChanged 验证原始源内容变更后导出不再读取错源。
 func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
+	for _, bin := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s is required for the end-to-end export regression: %v", bin, err)
+		}
+	}
 	tmp := t.TempDir()
 	st, err := store.Open(":memory:")
 	if err != nil {
@@ -1618,18 +1650,21 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 	var probedPath atomic.Value
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
-		SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp}, FFmpegBin: "ffmpeg-noop",
+		SessionLocker: session.New(), DataDir: tmp, MediaRoots: []string{tmp}, FFmpegBin: "ffmpeg", FFprobe: "ffprobe",
 		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
 			probedPath.Store(in)
-			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
-		},
-		RunExportFn: func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
-			return nil
+			return media.Probe(ctx, ffprobe, in)
 		},
 	}
-	_, handler := NewWithServer(deps)
+	server, handler := NewWithServer(deps)
 	httpSrv := httptest.NewServer(handler)
 	t.Cleanup(httpSrv.Close)
+	t.Cleanup(func() {
+		// HTTP 202 precedes the background staging and cleanup.
+		if !server.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("export did not finish before fixture teardown")
+		}
+	})
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatalf("create cookie jar: %v", err)
@@ -1668,30 +1703,72 @@ func TestExportFallsBackToProxyWhenSourceContentChanged(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(proxyPath), 0o755); err != nil {
 		t.Fatalf("create proxy dir: %v", err)
 	}
-	if err := os.WriteFile(proxyPath, []byte("proxy source"), 0o644); err != nil {
-		t.Fatalf("write proxy: %v", err)
-	}
+	s3FFmpeg(t, "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=2", "-f", "lavfi", "-i", "sine=f=528:d=2",
+		"-c:v", "libx264", "-threads:v", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", proxyPath)
+	originalHasAudio := false
 	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
 		ContentHash: contentHash, Codec: "h264", Width: 1920, Height: 1080, Fps: 30,
-		DurationSec: 10, Status: "ready", Proxy720: proxyPath,
+		DurationSec: 2, Status: "ready", Proxy720: proxyPath, HasAudio: &originalHasAudio,
 	}); err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
-	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 30, 30); err != nil {
 		t.Fatalf("append clip: %v", err)
+	}
+	exportURL := fmt.Sprintf("/projects/%d/export", project.ID)
+	checkResp, err := client.Get(httpSrv.URL + "/api" + exportURL + "/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check struct {
+		Missing       int `json:"missing"`
+		FallbackProxy int `json:"fallback_proxy"`
+	}
+	err = json.NewDecoder(checkResp.Body).Decode(&check)
+	checkResp.Body.Close()
+	if err != nil || checkResp.StatusCode != http.StatusOK || check.Missing != 0 || check.FallbackProxy != 0 {
+		t.Fatalf("original should pass preflight before changing: %+v (%v)", check, err)
 	}
 	if err := os.WriteFile(rawPath, []byte("replacement source"), 0o644); err != nil {
 		t.Fatalf("replace raw source: %v", err)
 	}
-	resp = post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
-	if resp.StatusCode != http.StatusAccepted {
-		resp.Body.Close()
-		t.Fatalf("export want 202 got %d", resp.StatusCode)
+	run := func(body string) int64 {
+		t.Helper()
+		resp := post(exportURL, body)
+		defer resp.Body.Close()
+		var accepted struct {
+			ExportID int64 `json:"export_id"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&accepted); resp.StatusCode != http.StatusAccepted || err != nil || accepted.ExportID <= 0 {
+			t.Fatalf("read export receipt: status %d, %+v (%v)", resp.StatusCode, accepted, err)
+		}
+		if !server.WaitBackgroundTimeout(15 * time.Second) {
+			t.Fatal("proxy export did not reach a terminal state")
+		}
+		return accepted.ExportID
 	}
-	resp.Body.Close()
+	unconfirmed := run(`{"resolution":"4k","fps":30}`)
+	rejected, err := st.GetExport(unconfirmed)
+	if err != nil || rejected == nil || rejected.Status != "failed" || rejected.ErrorCode != "proxy_consent_required" || rejected.File != "" || probedPath.Load() != nil {
+		t.Fatalf("4K export must require consent before processing replacement with proxy: %+v (%v)", rejected, err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "export", fmt.Sprintf("%d.mp4", unconfirmed))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unconfirmed 4K export left an output: %v", err)
+	}
+	confirmed := run(`{"resolution":"720p","fps":30,"allow_proxy_fallback":true}`)
 	if got := probedPath.Load(); got == nil || got.(string) != proxyPath {
 		t.Fatalf("export probe path = %v, want proxy %q", got, proxyPath)
 	}
+	row, err := st.GetExport(confirmed)
+	if err != nil || row == nil || row.Status != "done" || row.File == "" {
+		t.Fatalf("proxy export did not finish successfully: %+v (%v)", row, err)
+	}
+	output := filepath.Join(tmp, "export", filepath.Base(row.File))
+	meta, err := media.Probe(t.Context(), "ffprobe", output)
+	if err != nil || meta.FrameCount != 30 || !meta.HasAudio || s3RMS(t, output, "0", "0.8") < 500 {
+		t.Fatalf("expected proxy video and audible audio in completed export: %+v (%v)", meta, err)
+	}
+	s3AssertColor(t, s3RGB(t, output, "0.5"), 50, 50, "red")
 }
 
 // TestExportContentHashRunsAfterAccepted 验证导出完整 hash 在 HTTP 202 之后执行。
@@ -1748,7 +1825,7 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 		},
 		RunExportFn: func(_ context.Context, _ int64, _ int64, args []string, _ float64, _ chan struct{}) error {
 			runArgs <- append([]string(nil), args...)
-			return nil
+			return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
 		},
 	})
 	httpSrv := httptest.NewServer(handler)
@@ -1806,6 +1883,17 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("background export did not start full content hash")
 	}
+	status, statusErr := client.Get(fmt.Sprintf("%s/api/projects/%d/export", httpSrv.URL, project.ID))
+	if statusErr != nil {
+		t.Error(statusErr)
+	} else {
+		var preparing expState
+		decodeErr := json.NewDecoder(status.Body).Decode(&preparing)
+		status.Body.Close()
+		if status.StatusCode != http.StatusOK || decodeErr != nil || preparing.Status != "running" || !preparing.Preparing {
+			t.Errorf("export in source validation must report preparation: %d %+v (%v)", status.StatusCode, preparing, decodeErr)
+		}
+	}
 	close(releaseHash)
 	server.WaitBackground()
 	select {
@@ -1825,8 +1913,8 @@ func TestExportContentHashRunsAfterAccepted(t *testing.T) {
 	}
 }
 
-// TestExportCheckContentHashOncePerSource 验证导出预检对同一 source 的多个 clip 只读取一次完整 hash。
-func TestExportCheckContentHashOncePerSource(t *testing.T) {
+// TestExportCheckSkipsFullContentHash 验证预检不读取原片的完整内容。
+func TestExportCheckSkipsFullContentHash(t *testing.T) {
 	tmp := t.TempDir()
 	rawPath := filepath.Join(tmp, "raw.mp4")
 	if err := os.WriteFile(rawPath, []byte("raw"), 0o644); err != nil {
@@ -1877,7 +1965,15 @@ func TestExportCheckContentHashOncePerSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
-	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: "expected", Status: "ready"}); err != nil {
+	quick, err := media.QuickHash(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{ContentHash: "expected", QuickHash: quick, FileSize: info.Size(), FileModTimeNS: info.ModTime().UnixNano(), Status: "ready"}); err != nil {
 		t.Fatalf("seed source: %v", err)
 	}
 	for i := 0; i < 2; i++ {
@@ -1889,12 +1985,46 @@ func TestExportCheckContentHashOncePerSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET export check: %v", err)
 	}
+	var check struct{ Missing int }
+	if err := json.NewDecoder(resp.Body).Decode(&check); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("export check want 200 got %d", resp.StatusCode)
 	}
-	if got := hashCalls.Load(); got != 1 {
-		t.Fatalf("content hash calls = %d, want 1", got)
+	if check.Missing != 0 {
+		t.Fatalf("matching source must pass preflight: %+v", check)
+	}
+	for _, changed := range []struct {
+		name, bytes string
+		mtime       time.Time
+		wantMissing int
+	}{
+		{name: "size", bytes: "longer", mtime: info.ModTime(), wantMissing: 2},
+		{name: "mtime", bytes: "raw", mtime: info.ModTime().Add(time.Second)},
+		{name: "quick fingerprint", bytes: "new", mtime: info.ModTime(), wantMissing: 2},
+	} {
+		if err := os.WriteFile(rawPath, []byte(changed.bytes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(rawPath, changed.mtime, changed.mtime); err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Get(fmt.Sprintf("%s/api/projects/%d/export/check", httpSrv.URL, project.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changedCheck struct{ Missing int }
+		decodeErr := json.NewDecoder(res.Body).Decode(&changedCheck)
+		res.Body.Close()
+		if decodeErr != nil || res.StatusCode != http.StatusOK || changedCheck.Missing != changed.wantMissing {
+			t.Errorf("preflight after changing %s = %+v (%v), want missing=%d", changed.name, changedCheck, decodeErr, changed.wantMissing)
+		}
+	}
+	if got := hashCalls.Load(); got != 0 {
+		t.Fatalf("content hash calls = %d, want 0", got)
 	}
 }
 

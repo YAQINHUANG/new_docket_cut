@@ -24,7 +24,7 @@
 - **并行**：同一响应内多个 Task 工具调用并行执行（单响应最多 5 个 Task 并行）。
 - **prompt 模板**（示例）：
   ```
-  审核 e:\Qin\ai\new_docket_cut\internal\{api,store,session,auth,jobs,llm,ai,timeline,media}\ 全部 .go 文件，
+  审核 {repo}\internal\{api,store,session,auth,jobs,llm,ai,timeline,media}\ 全部 .go 文件，
   聚焦：鉴权/路径穿越/SQL 注入/密钥泄露/CSRF/会话锁/事务原子性/goroutine 泄漏/资源释放。
   输出格式：发现项列表，每项含 [严重度 P0|P1|P2] 文件:行号 — 问题描述 — 修复建议。无发现则输出 PASS。
   ```
@@ -109,7 +109,7 @@
 
 #### 2.2 真机测试（用户参与 + 降级方案）
 
-通过 Tailscale 访问 `http://100.126.76.54:8080`：
+通过 Tailscale 访问 `http://{tailscale-ip}:8080`：
 
 **触摸交互通过判定**：
 - 双指缩放：连续 5 次缩放无画面跳变，缩放比例响应 < 100ms。
@@ -206,7 +206,7 @@
 - **subagent A（文档完整性维度）**：所有文档闭环且一致。
 - **subagent B（代码完整性维度）**：全量测试绿 + 无死代码 + 无未追踪 TODO 残留（AGENTS.md 已记录的预留 TODO 允许，如 `suggested_by_ai` 字段 TODO）。
 - **subagent C（发布就绪维度）**：tag 信息正确 + 发布声明完整 + 版本号一致（AGENTS.md V28/需求文档 V9/路线图 V23）。
-- **subagent D（回归维度）**：v1.0 tag 可独立构建运行（`git clone --branch v1.0 <repo>` 后 `docker compose up --build` 全功能可用）。
+- **subagent D（回归维度）**：v1.0 tag 可独立构建运行（`git clone --branch v1.0 {repo}` 后 `docker compose up --build` 全功能可用）。
 
 全部通过 + 测试绿 → v1.0 发布完成 → 同步文档 + 最终 commit。
 

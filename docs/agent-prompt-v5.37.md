@@ -3,7 +3,7 @@
 > **Supersedes**: `docs/agent-prompt-v5.36.md`（v5.36 + v5.36.1 已完成）
 > **基线 HEAD**: `563932b`（v5.36.1）
 > **工作流**: `codex-engineering-workflows` / `code-review-bugfix`（主工作流，6 阶段）
-> **参考文件**: `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+> **参考文件**: `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 > **需求文档**: `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V11
 
 ---
@@ -14,10 +14,10 @@
 
 必读 Skills：
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md`
-3. `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（**主工作流**）
-4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md`
+3. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（**主工作流**）
+4. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`（RED→GREEN→REFACTOR）
 5. 方法论：`docs/superpowers/audit-checklist.md`
 
 基线文件：

@@ -14,6 +14,7 @@ type Lock struct {
 
 type lockEntry struct {
 	token      string
+	startedAt  time.Time
 	acquiredAt time.Time
 }
 
@@ -24,20 +25,32 @@ func NewWithTTL(ttl time.Duration) *Lock {
 	return &Lock{held: map[int64]lockEntry{}, ttl: ttl}
 }
 
-// Acquire 尝试获取 projectID 的锁。未被占用或自己持有 → (true, "")；他人持有 → (false, holderToken)。
-func (l *Lock) Acquire(projectID int64, token string) (bool, string) {
+// Acquire 返回是否取得编辑权。发生冲突时只返回占用开始时间。
+func (l *Lock) Acquire(projectID int64, token string) (bool, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.held[projectID]; ok && e.token != token {
-		// 检查是否已过期
-		if l.ttl > 0 && time.Since(e.acquiredAt) > l.ttl {
-			delete(l.held, projectID)
-		} else {
-			return false, e.token
+	now := time.Now()
+	if e, ok := l.held[projectID]; ok && (l.ttl == 0 || now.Sub(e.acquiredAt) <= l.ttl) {
+		if e.token != token {
+			return false, e.startedAt
 		}
+		e.acquiredAt = now
+		l.held[projectID] = e
+	} else {
+		l.held[projectID] = lockEntry{token: token, startedAt: now, acquiredAt: now}
 	}
-	l.held[projectID] = lockEntry{token: token, acquiredAt: time.Now()}
-	return true, ""
+	return true, time.Time{}
+}
+
+// Conflict 检查当前编辑权，无占用时保留已有客户端的编辑行为。
+func (l *Lock) Conflict(projectID int64, token string) (bool, time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.held[projectID]
+	if !ok || e.token == token || (l.ttl > 0 && time.Since(e.acquiredAt) > l.ttl) {
+		return false, time.Time{}
+	}
+	return true, e.startedAt
 }
 
 // Release 释放该 token 持有的锁。
@@ -63,5 +76,6 @@ func (l *Lock) Refresh(projectID int64, token string) {
 func (l *Lock) ForceAcquire(projectID int64, token string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.held[projectID] = lockEntry{token: token, acquiredAt: time.Now()}
+	now := time.Now()
+	l.held[projectID] = lockEntry{token: token, startedAt: now, acquiredAt: now}
 }

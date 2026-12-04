@@ -1,0 +1,7 @@
+Copied two previously imported synthetic projects into the isolated runner
+{"kind":"play-anchor","load":"idle","ident":3,"frame":80,"ms":1536.6,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"continuity","load":"export","base":3,"repeat":1,"start":true,"samples":39,"presentations":198,"worker":null}
+{"kind":"play-anchor","load":"idle","ident":3,"frame":80,"ms":1555.2,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"continuity","load":"export","base":3,"repeat":2,"start":true,"samples":39,"presentations":199,"worker":null}
+{"kind":"play-anchor","load":"idle","ident":3,"frame":80,"ms":1470,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"continuity","load":"export","base":3,"repeat":3,"start":true,"samples":39,"presentations":186,"worker":null}

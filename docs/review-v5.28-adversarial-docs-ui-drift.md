@@ -372,6 +372,6 @@ v5.28 文档/UI 一致性维度本轮 4 个文件改动审核结果：
 
 **审核时间**：2026-07-22
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.28-adversarial-docs-ui-drift.md`
+**报告路径**：`{repo}\docs\review-v5.28-adversarial-docs-ui-drift.md`
 
 **问题计数**：**0 P0 / 0 P1 / 0 P2**（v5.28 改动范围内无新发现文档/UI 一致性问题；3 项 export_cancel_v515_test.go 既有瑕疵 defer v5.29+），不阻塞 v5.28 tag

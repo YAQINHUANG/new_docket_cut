@@ -14,13 +14,17 @@ export function pinchZoom(startPx: number, dist0: number, dist1: number, min = 0
 export function thumbSlots(
   clipInFrame: number, clipOutFrame: number,
   wClip: number, fps: number, thumbW: number,
+  visibleStart = 0, visibleEnd = wClip,
 ): { offsetX: number; sec: number }[] {
   if (thumbW <= 0 || wClip <= 0) return [];
   if (fps <= 0) fps = 30;
   const lenFrames = clipOutFrame - clipInFrame;
   const n = Math.max(1, Math.ceil(wClip / thumbW));
   const slots: { offsetX: number; sec: number }[] = [];
-  for (let k = 0; k < n; k++) {
+  // 保留原槽位索引和包含相交边界，只生成视口相交的槽位。
+  const first = Math.max(0, Math.ceil((visibleStart - thumbW) / thumbW));
+  const last = Math.min(n - 1, Math.floor(visibleEnd / thumbW));
+  for (let k = first; k <= last; k++) {
     const centerPx = Math.min(k * thumbW + thumbW / 2, wClip);
     const frac = wClip > 0 ? centerPx / wClip : 0;
     const sec = Math.floor((clipInFrame + frac * lenFrames) / fps);
@@ -57,11 +61,38 @@ export const fpsOfClip = (clip: Clip, sources: Source[]): number => {
   return fpsOf(sources, clip.source_id);
 };
 
-// 单段在时间线上的时长(秒)。调速片段时长 = 帧时长 / speed。
-export function clipDurSec(clip: Clip, sources: Source[]): number {
-  const speed = clip.speed && clip.speed > 0 ? clip.speed : 1;
-  return (clip.out_frame - clip.in_frame) / fpsOfClip(clip, sources) / speed;
+// A held frame uses its recorded FPS and explicit timeline duration, regardless of stored speed.
+function playbackFrameRate(clip: Clip, fps: number): number {
+  return fps * (!clip.freeze_duration_sec && clip.speed && clip.speed > 0 ? clip.speed : 1);
 }
+
+export function clipDurSec(clip: Clip, sources: Source[]): number {
+  return clip.freeze_duration_sec || (clip.out_frame - clip.in_frame) / playbackFrameRate(clip, fpsOfClip(clip, sources));
+}
+
+export function splitFrameOffset(clip: Clip, fps: number, offsetSec: number): number | null {
+  const offset = Math.round(offsetSec * playbackFrameRate(clip, fps));
+  if (!Number.isFinite(offset) || offset <= 0) return null;
+  if (clip.freeze_duration_sec) {
+    const splitSec = offset / fps;
+    return splitSec >= 0.04 && clip.freeze_duration_sec - splitSec >= 0.04 - 1e-9 ? offset : null;
+  }
+  return offset < clip.out_frame - clip.in_frame ? offset : null;
+}
+// 源帧是半开区间 [in, out)。倒放从最后一帧开始；定格始终选同一源帧。
+export function sourceFrameAt(clip: Clip, offsetSec: number, fps: number): number {
+  if (clip.freeze_duration_sec) return clip.in_frame;
+  const relative = offsetSec * fps * (clip.speed ?? 1);
+  const offset = clip.reverse ? Math.floor(relative + 1e-7) : Math.round(relative);
+  const frame = clip.reverse ? clip.out_frame - 1 - offset : clip.in_frame + offset;
+  return Math.max(clip.in_frame, Math.min(clip.out_frame - 1, frame));
+}
+
+function frameLength(clip: Clip, sources: Source[]): number {
+  if (!clip.freeze_duration_sec) return clip.out_frame - clip.in_frame;
+  return Math.max(1, Math.ceil(clip.freeze_duration_sec * fpsOfClip(clip, sources) - 1e-7));
+}
+
 // 各段起点(秒)累计。
 export function clipStartsSec(clips: Clip[], sources: Source[]): number[] {
   const starts: number[] = [];
@@ -82,6 +113,32 @@ export function clipAtSec(clips: Clip[], sources: Source[], sec: number): Clip |
     t += d;
   }
   return clips.length ? clips[clips.length - 1] : null;
+}
+// 帧步进在每段自己的裁剪范围、帧率和速度上计数，跨段时切换到下一段的帧网格。
+export function stepFrameSec(clips: Clip[], sources: Source[], sec: number, frames: number): number {
+  if (!clips.length) return sec;
+  const starts = clipStartsSec(clips, sources);
+  const current = clipAtSec(clips, sources, Math.max(0, sec));
+  if (!current) return sec;
+  const clipIndex = clips.indexOf(current);
+  const clip = current;
+  const length = frameLength(clip, sources);
+  const offset = Math.max(0, (sec - starts[clipIndex]) * playbackFrameRate(clip, fpsOfClip(clip, sources)));
+  // 浮点误差不会把整帧边界视作上一帧。
+  const frame = frames > 0 ? Math.floor(offset + 1e-7) : Math.ceil(offset - 1e-7);
+  let target = Math.min(length, frame) + frames;
+  let i = clipIndex;
+  while (target < 0 && i > 0) {
+    i--;
+    target += frameLength(clips[i], sources);
+  }
+  while (i < clips.length - 1 && target >= frameLength(clips[i], sources)) {
+    target -= frameLength(clips[i], sources);
+    i++;
+  }
+  const dest = clips[i];
+  const last = Math.max(0, frameLength(dest, sources) - 1);
+  return starts[i] + Math.min(last, Math.max(target, 0)) / playbackFrameRate(dest, fpsOfClip(dest, sources));
 }
 // 秒 ↔ 像素（秒为连续量，不取整）。
 export const secToX = (sec: number, pxPerSec: number, scrollSec: number) => (sec - scrollSec) * pxPerSec;

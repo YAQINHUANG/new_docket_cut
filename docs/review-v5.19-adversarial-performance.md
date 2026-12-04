@@ -4,7 +4,7 @@
 - **审核目标**：`new_docket_cut` 项目 v5.19（HEAD `26561bc`，基于 v5.18）
 - **审核维度**：性能（依据 `docs/superpowers/audit-checklist.md §2.3` 4 项性能 checklist）
 - **审核日期**：2026-07-20
-- **工作区**：`E:\Qin\ai\new_docket_cut`
+- **工作区**：`{repo}`
 - **报告版本**：v1.0
 - **范围声明**：仅审核不修复；推测结论一律标注「待验证」；文件路径为绝对路径，行号精确到目标行。
 
@@ -72,7 +72,7 @@
 
 **证据 1（已确认 — 设计性同步阻塞，P2-1）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：5854-5926（`generateAIPlanHandler`）
 - **代码**：handler 内通过 `context.WithTimeout(ctx, 65*time.Second)` 同步等待 LLM 返回
 - **影响**：gin worker goroutine 在 65s 内被同步占用，若 LLM 慢响应或网络抖动，单个 worker 长时间不释放；并发用户多时会快速耗尽 gin 默认 `MaxHeaderBytes`/worker pool（默认 4096 worker，但每连接占用一个 goroutine 直到返回）
@@ -82,14 +82,14 @@
 
 **证据 2（已确认 — 异步化正确）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：3008-3044（`updateWeightsForAction`）
 - **代码**：通过 `goBackground` 在 goroutine 中异步更新权重，不阻塞 `logAction` 主路径
 - **结论**：✅ 符合性能要求；但 `patternCache` 已在 `logAction` 中同步失效（`api.go:2963-2989`），权重更新延迟可接受
 
 **证据 3（已确认 — FFmpeg 已 goroutine 化）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：2006-2110（`runFFmpegWithProgress`）
 - **代码**：通过 `exec.CommandContext` + goroutine 读取 `-progress pipe:1`，不阻塞主路径
 - **结论**：✅ 符合性能要求；cancel channel 检测（`api.go:2095-2100`）通过 `select default` 非阻塞
@@ -98,20 +98,20 @@
 
 **证据 4（已确认 — Canvas 双层已优化）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
+- **文件**：`{repo}\web\src\Timeline.tsx`
 - **行号**：参考 `staticCanvasRef` 离屏缓存模式
 - **代码**：静态层（ruler/clips/waveforms）绘制到离屏 canvas，仅缩放/滚动时重绘；动态层（playhead/drag preview）只重绘主 canvas
 - **结论**：✅ 双层 canvas 设计合理；`drawStaticRef`/`drawRef` 用 `useRef` 模式避免 `useCallback` 重建
 
 **证据 5（已确认 — ResizeObserver 防抖合理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
+- **文件**：`{repo}\web\src\Timeline.tsx`
 - **行号**：ResizeObserver 回调内 200ms 防抖
 - **结论**：✅ 防抖避免高频 resize 触发重绘
 
 **证据 6（已确认 — 三通道并存设计，P2-4 候选）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx`
+- **文件**：`{repo}\web\src\ExportPage.tsx`
 - **行号**：stalled watcher `setInterval` 5s + WS + 轮询三通道并存
 - **代码**：`POLL_INTERVALS_MS` 阶梯退避、`STALL_MS=10min` 可交互弹窗
 - **影响**：三通道在导出进行中同时运行，每 5s 一次 stall 检查；若 WS 已稳定推送进度，stall 检查冗余但不致命
@@ -122,7 +122,7 @@
 
 **证据 7（已确认 — 健康检查 30s 合理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\EditorPage.tsx`
+- **文件**：`{repo}\web\src\EditorPage.tsx`
 - **行号**：91-131（`HEALTH_CHECK_INTERVAL_MS = 30000`）
 - **代码**：复用 30s 轮询同时拉取 `health()` 与 `getStorage(projectId)`，避免新增 60s 轮询
 - **结论**：✅ 复用现有轮询降低请求量；`cancelled` 标志防止 unmount 后 setState
@@ -135,7 +135,7 @@
 
 **证据 1（已确认 — defer 清理完整）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：149-151（map 定义）、1954-1987（`finalizeExportState`）、2006-2110（`runFFmpegWithProgress` defer）
 - **代码**：
 
@@ -152,7 +152,7 @@
 
 **证据 2（已确认 — 深拷贝正确）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\ai\ai.go`
+- **文件**：`{repo}\internal\ai\ai.go`
 - **行号**：17-21（cache 定义）、93-200（`AnalyzeActionPatterns` 深拷贝）
 - **代码**：`patternCache` + `patternClids` 进程内缓存，返回时深拷贝 `[]ActionPattern`，避免调用方修改污染缓存
 - **结论**：✅ 深拷贝策略正确；`InvalidatePatternCache` 在 `logAction` 中同步调用，保证缓存一致性
@@ -161,7 +161,7 @@
 
 **证据 3（已确认 — 项目切换与卸载均清理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
+- **文件**：`{repo}\web\src\Timeline.tsx`
 - **行号**：`imgCache`/`waveformCache` 项目切换清理、`useEffect` cleanup
 - **代码**：项目 `projectId` 切换时清空 `imgCache`/`waveformCache`；卸载时 `canvas` 随 React 自动 GC
 - **结论**：✅ 项目切换清理避免跨项目数据残留；Canvas 2D context 不需要手动 `getContext('2d').clearRect`，浏览器自动回收
@@ -170,14 +170,14 @@
 
 **证据 4（已确认 — stopTracking 统一清理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx`
+- **文件**：`{repo}\web\src\ExportPage.tsx`
 - **行号**：`stopTracking` `useCallback`
 - **代码**：`stopTracking` 统一清理 `pollTimer`、`stallCheckTimer`、`wsDisconnect`，`mountedRef` 卸载保护
 - **结论**：✅ 三重清理路径完整；`exportingRef` 防双击重复触发
 
 **证据 5（已确认 — WS 重连退避合理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\api.ts`
+- **文件**：`{repo}\web\src\api.ts`
 - **行号**：560-621（`connectProgress`）
 - **代码**：`MAX_RETRY=10`、指数退避 1s→30s
 - **结论**：✅ 重连退避避免服务端被高频重连打挂；10 次后放弃并降级到轮询
@@ -186,7 +186,7 @@
 
 **证据 6（已确认 — cmdDir 清理）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：`runFFmpegWithProgress` defer 内 `os.RemoveAll(cmdDir)`
 - **结论**：✅ 临时目录清理路径完整；cancel 触发后 `cmd.Process.Kill()` + defer 清理
 
@@ -198,7 +198,7 @@
 
 **证据 1（已确认 — memo + 多重 useMemo）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
+- **文件**：`{repo}\web\src\Timeline.tsx`
 - **行号**：1061 行（含注释），`memo(Timeline)` 导出
 - **代码**：
 
@@ -217,7 +217,7 @@
 
 **证据 2（已确认 — memo + useCallback）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx`
+- **文件**：`{repo}\web\src\ExportPage.tsx`
 - **行号**：713 行，`memo(ExportPage)` 导出
 - **结论**：✅ `stopTracking` `useCallback` 统一清理；`exportingRef` 防双击；`POLL_INTERVALS_MS` 阶梯退避降低请求频率
 
@@ -225,7 +225,7 @@
 
 **证据 3（已确认 — memo + useCallback）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ActionSummaryPanel.tsx`
+- **文件**：`{repo}\web\src\ActionSummaryPanel.tsx`
 - **行号**：353 行，`memo(ActionSummaryPanel)` 导出
 - **代码**：`drawTimeline` 用 `useCallback` 缓存；`useEffect` 卸载保护
 - **结论**：✅ 符合性能要求
@@ -234,7 +234,7 @@
 
 **证据 4（已确认 — 重复调用）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：`actionReportHandler`（约 5222 行）与 `actionSummaryHandler`（约 5266 行）
 - **代码**：两个 handler 都调用 `store.ActionSummary(projectId, ...)` 计算汇总，前者返回报告详情，后者返回汇总数据
 - **影响**：若前端在短时间内同时调用 `/api/projects/:id/actions/report` 与 `/api/projects/:id/actions/summary`，会触发 2 次 `ActionSummary` SQL（`COUNT + GROUP BY`），单项目 N 帧时无显著影响，但大项目（>10000 action）会重复扫描 `user_actions` 表
@@ -246,7 +246,7 @@
 
 **证据 5（待验证 — 设计性重渲染）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx`
+- **文件**：`{repo}\web\src\ExportPage.tsx`
 - **行号**：`ExportedList` 的 `refreshKey` state
 - **代码**：导出完成后递增 `refreshKey` 触发 `ExportedList` 重新拉取列表
 - **影响**：单次 setState 触发 `ExportPage` 整体重渲染，由于 `ExportedList` 是子组件且 `memo` 包裹，实际重渲染范围受限
@@ -260,7 +260,7 @@
 
 **证据 1（已确认 — 设计正确）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：361-372（`StaticCacheControl`）
 - **代码**：
 
@@ -275,7 +275,7 @@
 
 **证据 2（已确认 — 漂移 13 个版本）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\public\sw.js`
+- **文件**：`{repo}\web\public\sw.js`
 - **行号**：11
 - **代码**：
 
@@ -299,7 +299,7 @@
 
 **证据 3（已确认 — 粗略 LRU 可接受）**：
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\public\sw.js`
+- **文件**：`{repo}\web\public\sw.js`
 - **行号**：`MAX_CACHE_ENTRIES=100`、`trimCache` 实现
 - **代码**：按 `cache.keys()` 顺序删除最旧条目（非严格 LRU，因为 `keys()` 顺序为插入顺序而非访问顺序）
 - **结论**：⚠️ 粗略 LRU 可接受但非最优；严格 LRU 需在 `fetch` 事件中 `cache.put` 后调整顺序，性能开销较大；当前实现满足 PWA 资源数量上限需求
@@ -316,7 +316,7 @@
 
 #### P1-1 PWA CACHE_NAME 与版本号不同步（漂移 13 版本）
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\public\sw.js`
+- **文件**：`{repo}\web\public\sw.js`
 - **行号**：11
 - **代码**：
 
@@ -350,7 +350,7 @@
 
 #### P2-1 generateAIPlanHandler 65s 同步阻塞 gin worker
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：5854-5926
 - **代码**：handler 内 `context.WithTimeout(ctx, 65*time.Second)` 同步等待 LLM 返回
 - **复现依据**：
@@ -365,7 +365,7 @@
 
 #### P2-2 ActionSummary 在两个 handler 重复调用
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：`actionReportHandler`（约 5222 行）、`actionSummaryHandler`（约 5266 行）
 - **复现依据**：
   1. 两个 handler 都调用 `store.ActionSummary(projectId, ...)`
@@ -379,7 +379,7 @@
 
 #### P2-3 Timeline.tsx 行数超过 1000 行健康边界
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\Timeline.tsx`
+- **文件**：`{repo}\web\src\Timeline.tsx`
 - **行号**：1061 行（含注释）
 - **复现依据**：
   1. `code-review-and-quality` SKILL.md 明确：「1000 total lines in a single file 是常见的检查信号，非硬性上限」
@@ -393,7 +393,7 @@
 
 #### P2-4 ExportPage stalled watcher 与 WS 推送冗余
 
-- **文件**：`e:\Qin\ai\new_docket_cut\web\src\ExportPage.tsx`
+- **文件**：`{repo}\web\src\ExportPage.tsx`
 - **行号**：stalled watcher `setInterval` 5s + WS `connectProgress` + 轮询三通道
 - **复现依据**：
   1. 导出进行中三通道同时运行
@@ -405,7 +405,7 @@
 
 #### P2-5 updateWeightsForAction goBackground 不可观测
 
-- **文件**：`e:\Qin\ai\new_docket_cut\internal\api\api.go`
+- **文件**：`{repo}\internal\api\api.go`
 - **行号**：3008-3044（`updateWeightsForAction`）
 - **复现依据**：
   1. `goBackground` 异步执行权重更新，fire-and-forget

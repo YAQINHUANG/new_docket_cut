@@ -1,17 +1,24 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
+	"videoeditor/internal/media"
 )
 
 // MaxMarkerPositionSec 标记点 position_sec 上限（24 小时），addMarker 与 restoreProjectTx 共用。
@@ -27,13 +34,15 @@ var (
 	ErrNothingToRedo                     = errors.New("nothing to redo")
 	ErrProjectNotFound                   = errors.New("project not found")
 	ErrProjectSourceReferencedExternally = errors.New("project source is referenced by another project")
+	ErrAmbiguousUploadReceipt            = errors.New("legacy upload receipt matches multiple sources")
 	ErrSourceNotFound                    = errors.New("source not found")
 )
 
 // Store 封装 SQLite 数据访问。mu 用于保护需要读-改-写串行化的操作（如权重更新），避免并发丢失更新 (L-05)。
 type Store struct {
-	db *sql.DB
-	mu sync.Mutex
+	db                *sql.DB
+	mu                sync.Mutex
+	defaultProjectFPS int
 	// sourcePathLeases 保护 Source 路径生命周期与物理 cleanup 之间的并发关系。
 	sourcePathLeases *sourcePathLeaseManager
 	// lifecycleTestHook 仅供确定性并发测试固定交错窗口；生产默认 nil，不参与业务控制流。
@@ -45,55 +54,73 @@ type Store struct {
 const maxHistoryStack = 50
 
 type Project struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	AspectRatio string `json:"aspect_ratio"`
-	Version     int    `json:"version"`
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	AspectRatio  string `json:"aspect_ratio"`
+	ProjectFPS   int    `json:"project_fps"`
+	Version      int    `json:"version"`
+	HistoryEpoch *int64 `json:"history_epoch,string,omitempty"`
 }
 type Source struct {
+	HasAudio    *bool   `json:"-"` // nil 表示历史数据未记录音轨
 	ID          int64   `json:"id"`
 	ProjectID   int64   `json:"project_id"`
 	Path        string  `json:"path"`
+	DisplayName string  `json:"display_name,omitempty"`
+	UploadKey   string  `json:"-"` // 初次上传时保存，重链只改变 Path。
 	ProxyPath   string  `json:"proxy_path"`
 	DurationSec float64 `json:"duration_sec"`
 	Status      string  `json:"status"`
 	// New fields for slice 2:
-	QuickHash    string  `json:"quick_hash"`
-	ContentHash  string  `json:"content_hash,omitempty"`
-	Codec        string  `json:"codec"`
-	Width        int     `json:"width"`
-	Height       int     `json:"height"`
-	Fps          float64 `json:"fps"`
-	Rotation     int     `json:"rotation"`
-	IsHDR        bool    `json:"is_hdr"`
-	Proxy480     string  `json:"proxy480"`
-	StripDir     string  `json:"strip_dir"`
-	Bitrate      int     `json:"bitrate"`       // 总码率(bps)
-	FrameCount   int64   `json:"frame_count"`   // 视频帧数
-	FileSize     int64   `json:"file_size"`     // 源文件大小（字节）
-	WaveformPath string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
+	QuickHash        string  `json:"quick_hash"`
+	ContentHash      string  `json:"content_hash,omitempty"`
+	Codec            string  `json:"codec"`
+	Width            int     `json:"width"`
+	Height           int     `json:"height"`
+	Fps              float64 `json:"fps"`
+	Rotation         int     `json:"rotation"`
+	IsHDR            bool    `json:"is_hdr"`
+	Proxy480         string  `json:"proxy480"`
+	StripDir         string  `json:"strip_dir"`
+	Bitrate          int     `json:"bitrate"`     // 总码率(bps)
+	FrameCount       int64   `json:"frame_count"` // 视频帧数
+	FileSize         int64   `json:"file_size"`   // 源文件大小（字节）
+	FileModTimeNS    int64   `json:"-"`
+	InputDurationSec float64 `json:"-"`
+	OriginalLocation string  `json:"-"`
+	WaveformPath     string  `json:"waveform_path"` // 音频波形 JSON 路径 (L-19)
+}
+
+func (src Source) ProcessingDuration() float64 {
+	return max(src.InputDurationSec, src.DurationSec)
 }
 
 type SourceMeta struct {
+	HasAudio                             *bool
 	QuickHash, ContentHash, Codec        string
 	Width, Height                        int
 	Fps                                  float64
 	Rotation                             int
 	IsHDR                                bool
 	DurationSec                          float64
+	InputDurationSec                     float64
 	Bitrate                              int
-	FrameCount, FileSize                 int64
+	FrameCount, FileSize, FileModTimeNS  int64
 	Proxy720, Proxy480, StripDir, Status string
 	WaveformPath                         string // 音频波形 JSON 路径 (L-19)
+	OriginalLocation                     string
 }
 
 type Export struct {
-	ID        int64  `json:"id"`
-	ProjectID int64  `json:"project_id"`
-	File      string `json:"file"`
-	Params    string `json:"params"`
-	CreatedAt string `json:"created_at"`
-	Status    string `json:"status"`
+	ID                int64  `json:"id"`
+	ProjectID         int64  `json:"project_id"`
+	File              string `json:"file"`
+	DisplayName       string `json:"display_name,omitempty"`
+	Params            string `json:"params"`
+	CreatedAt         string `json:"created_at"`
+	Status            string `json:"status"`
+	OutputOwner       string `json:"-"` // private reservation proof, retained by SQLite backups
+	OutputFingerprint string `json:"-"`
 	// v5.15 P-07: 导出取消与失败恢复相关字段（向后兼容，旧记录 NULL/0）
 	ErrorCode  string  `json:"error_code,omitempty"`  // 错误分类枚举（cancelled/timeout/oom/codec/io/probe/panic/interrupted/unknown）
 	LastError  string  `json:"last_error,omitempty"`  // 截断后的错误描述（≤500 字符）
@@ -131,7 +158,8 @@ type Clip struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 type ClipInput struct {
@@ -161,7 +189,8 @@ type ClipInput struct {
 	FadeInSec  float64 `json:"fade_in_sec"`
 	FadeOutSec float64 `json:"fade_out_sec"`
 	// 倒放 (L-15)
-	Reverse bool `json:"reverse"`
+	Reverse           bool    `json:"reverse"`
+	FreezeDurationSec float64 `json:"freeze_duration_sec,omitempty"`
 }
 
 // Keyframe 表示片段某属性的关键帧动画节点 (L-20)。
@@ -189,7 +218,56 @@ CREATE TABLE IF NOT EXISTS clips (
   sort_order INTEGER NOT NULL);`
 
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	return OpenWithProjectFPS(path, 30)
+}
+
+func sqliteDSN(path string) (string, bool, error) {
+	var databaseURL *url.URL
+	switch {
+	case path == ":memory:":
+		databaseURL = &url.URL{Scheme: "file", Opaque: ":memory:"}
+	case strings.HasPrefix(path, "file:"):
+		var err error
+		databaseURL, err = url.Parse(path)
+		if err != nil {
+			return "", false, err
+		}
+	default:
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", false, err
+		}
+		name := filepath.ToSlash(abs)
+		if len(name) >= 2 && name[1] == ':' {
+			name = "/" + name
+		}
+		databaseURL = &url.URL{Scheme: "file", Path: name}
+	}
+	q := databaseURL.Query()
+	q.Add("_pragma", "foreign_keys(ON)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	fsPath := databaseURL.Path
+	if fsPath == "" {
+		fsPath, _ = url.PathUnescape(databaseURL.Opaque)
+	}
+	smb := q.Get("mode") != "memory" && sqliteOnSMB(fsPath)
+	if smb {
+		// SMB mandatory byte-range locks can reject the ordinary shared to
+		// exclusive upgrade even for one writer. This VFS takes a real
+		// exclusive OS lock before use and holds it until the connection closes.
+		q.Set("vfs", "unix-excl")
+	}
+	databaseURL.RawQuery = q.Encode()
+	return databaseURL.String(), smb, nil
+}
+
+// OpenWithProjectFPS 使用服务的默认帧率初始化新项目和没有项目帧率的旧项目。
+func OpenWithProjectFPS(path string, defaultFPS int) (*Store, error) {
+	dsn, smb, err := sqliteDSN(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -199,22 +277,28 @@ func Open(path string) (*Store, error) {
 			_ = db.Close()
 		}
 	}()
+	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
+	if smb {
+		// A rollback journal keeps the SQLite recovery protocol on the share
+		// without requiring WAL shared-memory coordination on a network mount.
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
+			return nil, fmt.Errorf("set SMB rollback journal: %w", err)
+		}
+		if mode != "delete" {
+			return nil, fmt.Errorf("SMB rollback journal unavailable: %s", mode)
+		}
+	}
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
-	// 启用 WAL 模式提升并发读写性能，设置 busy_timeout 避免锁冲突
-	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
-		return nil, fmt.Errorf("set WAL: %w", err)
+	// WAL 保持数据库级设置。外键和 busy_timeout 由每个连接的 DSN 设置。
+	if !smb {
+		if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+			return nil, fmt.Errorf("set WAL: %w", err)
+		}
 	}
-	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
-		return nil, fmt.Errorf("set busy_timeout: %w", err)
-	}
-	// 启用外键约束，使 ON DELETE CASCADE 生效（关键帧级联删除）(L-20)
-	if _, err := db.Exec("PRAGMA foreign_keys = ON"); err != nil {
-		return nil, fmt.Errorf("set foreign_keys: %w", err)
-	}
-	db.SetMaxOpenConns(1) // SQLite 写串行，单连接避免锁冲突
-	st := &Store{db: db, sourcePathLeases: newSourcePathLeaseManager()}
+	st := &Store{db: db, defaultProjectFPS: normalizeDefaultProjectFPS(defaultFPS), sourcePathLeases: newSourcePathLeaseManager()}
 	ensureColumns := func(table string, columns [][2]string) error {
 		for _, column := range columns {
 			if err := st.ensureColumn(table, column[0], column[1]); err != nil {
@@ -224,6 +308,8 @@ func Open(path string) (*Store, error) {
 		return nil
 	}
 	if err := ensureColumns("sources", [][2]string{
+		{"display_name", "TEXT NOT NULL DEFAULT ''"},
+		{"upload_key", "TEXT NOT NULL DEFAULT ''"},
 		{"import_generation", "INTEGER NOT NULL DEFAULT 1"},
 		{"quick_hash", "TEXT NOT NULL DEFAULT ''"},
 		{"content_hash", "TEXT NOT NULL DEFAULT ''"},
@@ -238,7 +324,11 @@ func Open(path string) (*Store, error) {
 		{"bitrate", "INTEGER NOT NULL DEFAULT 0"},
 		{"frame_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"file_size", "INTEGER NOT NULL DEFAULT 0"},
+		{"file_mtime_ns", "INTEGER NOT NULL DEFAULT 0"},
+		{"input_duration_sec", "REAL NOT NULL DEFAULT 0"},
+		{"original_location", "TEXT NOT NULL DEFAULT ''"},
 		{"waveform_path", "TEXT NOT NULL DEFAULT ''"},
+		{"has_audio", "INTEGER CHECK(has_audio IN (0,1))"},
 	}); err != nil {
 		return nil, err
 	}
@@ -254,6 +344,10 @@ func Open(path string) (*Store, error) {
 			log.Printf("store: migrate exec failed (sql=%q): %v", sqlStr, err)
 		}
 	}
+	if err := execRequired("upload source identity", `CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_upload_key
+		ON sources(project_id,upload_key) WHERE upload_key<>''`); err != nil {
+		return nil, err
+	}
 	if err := execRequired("source cleanup jobs table", `CREATE TABLE IF NOT EXISTS source_cleanup_jobs(
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		source_id INTEGER NOT NULL,
@@ -266,10 +360,23 @@ func Open(path string) (*Store, error) {
 	)`); err != nil {
 		return nil, err
 	}
+	if err := execRequired("storage transfer jobs", `CREATE TABLE IF NOT EXISTS storage_transfer_jobs(id TEXT PRIMARY KEY,state TEXT NOT NULL CHECK(state IN ('preparing','committed','completed','rolled_back')),payload TEXT NOT NULL)`); err != nil {
+		return nil, err
+	}
+	if err := execRequired("storage transfer operations", `CREATE TABLE IF NOT EXISTS storage_transfer_operations(id TEXT PRIMARY KEY,canceled INTEGER NOT NULL DEFAULT 0)`); err != nil {
+		return nil, err
+	}
+	execBestEffort(`CREATE INDEX IF NOT EXISTS idx_storage_transfer_jobs_pending ON storage_transfer_jobs(state) WHERE state IN ('preparing','committed')`)
 	if err := execRequired("snaps table", `CREATE TABLE IF NOT EXISTS snaps(project_id INTEGER, stack TEXT, seq INTEGER, json TEXT)`); err != nil {
 		return nil, err
 	}
 	if err := execRequired("exports table", `CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER, file TEXT, params TEXT, created_at TEXT, status TEXT)`); err != nil {
+		return nil, err
+	}
+	if err := execRequired("orphan cleanup receipts", orphanCleanupReceiptSchema); err != nil {
+		return nil, err
+	}
+	if err := execRequired("export deletion receipts", exportDeletionSchema); err != nil {
 		return nil, err
 	}
 	// 标记点表 (L-16)
@@ -377,6 +484,9 @@ func Open(path string) (*Store, error) {
 	if err := st.ensureColumn("ai_plans", "last_error", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return nil, err
 	}
+	if err := st.ensureColumn("projects", "archived", "INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))"); err != nil {
+		return nil, err
+	}
 	if err := st.ensureColumn("projects", "version", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return nil, err
 	}
@@ -401,6 +511,7 @@ func Open(path string) (*Store, error) {
 		{"fade_in_sec", "REAL NOT NULL DEFAULT 0"},
 		{"fade_out_sec", "REAL NOT NULL DEFAULT 0"},
 		{"reverse", "INTEGER NOT NULL DEFAULT 0"},
+		{"freeze_duration_sec", "REAL NOT NULL DEFAULT 0 CHECK(freeze_duration_sec BETWEEN 0 AND 30)"},
 	}); err != nil {
 		return nil, err
 	}
@@ -415,12 +526,21 @@ func Open(path string) (*Store, error) {
 	//   - retry_count: 自动重试次数（首次执行=0，重试一次=1，依此类推）
 	//   - progress: 进度持久化（0-1），崩溃恢复时前端可见最后进度
 	if err := ensureColumns("exports", [][2]string{
+		{"display_name", "TEXT NOT NULL DEFAULT ''"},
+		{"output_owner", "TEXT NOT NULL DEFAULT ''"},
+		{"output_fingerprint", "TEXT NOT NULL DEFAULT ''"},
 		{"error_code", "TEXT"},
 		{"last_error", "TEXT"},
 		{"finished_at", "DATETIME"},
 		{"retry_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"progress", "REAL NOT NULL DEFAULT 0"},
 	}); err != nil {
+		return nil, err
+	}
+	if err := st.migrateHistorySchema(); err != nil {
+		return nil, err
+	}
+	if err := st.migrateProjectFPS(); err != nil {
 		return nil, err
 	}
 	if err := verifyRequiredSchema(st.db); err != nil {
@@ -445,7 +565,9 @@ func Open(path string) (*Store, error) {
 	// 这些关键帧无 UI 删除入口，避免导出路径误应用。
 	// 迁移幂等：非白名单行已清空时 DELETE 影响 0 行，开销可忽略；保留每次启动执行作为安全网，
 	// 可兜底捕获未来代码路径意外写入的非白名单关键帧 (v4.2 复审：版本化跳过会丢失此安全网，故保留无条件执行)。
-	execBestEffort(`DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation')`)
+	if err := st.migrateKeyframeHistory(); err != nil {
+		return nil, fmt.Errorf("migrate keyframe history: %w", err)
+	}
 	opened = true
 	return st, nil
 }
@@ -479,11 +601,12 @@ var requiredSchemaChecks = []struct {
 	table string
 	query string
 }{
-	{"projects", `SELECT id,name,version,aspect_ratio FROM projects LIMIT 0`},
-	{"sources", `SELECT id,project_id,path,proxy_path,duration_sec,status,import_generation,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources LIMIT 0`},
-	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips LIMIT 0`},
+	{"projects", `SELECT id,name,version,aspect_ratio,history_epoch,project_fps FROM projects LIMIT 0`},
+	{"sources", "SELECT " + sourceSelectFields + ",import_generation FROM sources LIMIT 0"},
+	{"clips", `SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips LIMIT 0`},
 	{"snaps", `SELECT project_id,stack,seq,json FROM snaps LIMIT 0`},
-	{"exports", `SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports LIMIT 0`},
+	{"history_receipts", `SELECT operation_id,protocol,project_id,action,expected_version,expected_epoch,outcome,version,epoch FROM history_receipts LIMIT 0`},
+	{"exports", "SELECT " + exportSelectFields + " FROM exports LIMIT 0"},
 	{"markers", `SELECT id,project_id,position_sec,label,color,created_at FROM markers LIMIT 0`},
 	{"keyframes", `SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes LIMIT 0`},
 	{"user_actions", `SELECT id,project_id,action_type,clip_id,params_json,created_at,session_id,suggested_by_ai,before_state,after_state FROM user_actions LIMIT 0`},
@@ -491,6 +614,8 @@ var requiredSchemaChecks = []struct {
 	{"ai_strategy_weights", `SELECT project_id,weights_json,updated_at FROM ai_strategy_weights LIMIT 0`},
 	{"ai_plans", `SELECT id,project_id,plan_json,status,created_at,last_error FROM ai_plans LIMIT 0`},
 	{"source_cleanup_jobs", `SELECT id,source_id,paths_json,status,attempts,last_error,created_at,updated_at FROM source_cleanup_jobs LIMIT 0`},
+	{"storage_transfer_jobs", `SELECT id,state,payload FROM storage_transfer_jobs LIMIT 0`},
+	{"storage_transfer_operations", `SELECT id,canceled FROM storage_transfer_operations LIMIT 0`},
 }
 
 // verifyRequiredSchema 防止同名 VIEW 或缺少基础列的残缺表静默通过 IF NOT EXISTS。
@@ -562,7 +687,7 @@ func (s *Store) ensureColumnUserActions(col, decl string) error {
 	return s.ensureColumn("user_actions", col, decl)
 }
 
-// nzf 零值或负值回退默认值（用于 float64 字段，如 speed/volume 历史片段未设置时回退）
+// nzf 零值或负值回退默认值（用于 speed 等需要正值的字段）
 func nzf(v, def float64) float64 {
 	if v <= 0 {
 		return def
@@ -571,12 +696,12 @@ func nzf(v, def float64) float64 {
 }
 
 func (s *Store) CreateProject(name string) (*Project, error) {
-	r, err := s.db.Exec("INSERT INTO projects(name) VALUES(?)", name)
+	r, err := s.db.Exec("INSERT INTO projects(name,project_fps) VALUES(?,?)", name, s.defaultProjectFPS)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
-	return &Project{ID: id, Name: name}, nil
+	return &Project{ID: id, Name: name, AspectRatio: "16:9", ProjectFPS: s.defaultProjectFPS}, nil
 }
 
 func (s *Store) SetAspectRatio(id int64, r string) error {
@@ -609,6 +734,10 @@ func (s *Store) DeleteProject(id int64) error {
 	if externalRefs > 0 {
 		return ErrProjectSourceReferencedExternally
 	}
+	if err := preserveOtherProjectHistory(tx, id); err != nil {
+		return err
+	}
+
 	// v4.4 P2-2: keyframes 由 clips 的 FK ON DELETE CASCADE 自动级联删除，无需手动 DELETE
 	// ai_suggestions/ai_strategy_weights/ai_plans 由 projects 的 FK ON DELETE CASCADE 自动级联删除
 	if _, err := tx.Exec("DELETE FROM clips WHERE project_id=?", id); err != nil {
@@ -638,48 +767,80 @@ func (s *Store) DeleteProject(id int64) error {
 // DuplicateProjectData 在事务内把源项目被引用的素材、片段、标记点、关键帧复制到目标项目 (T5)。
 // Source 记录归目标项目独立所有，物理路径保持共享；片段和关键帧分别按 ID 映射复制。
 func (s *Store) DuplicateProjectData(srcPID, dstPID int64) error {
+	_, err := s.duplicateProject(context.Background(), srcPID, dstPID)
+	return err
+}
+
+func (s *Store) DuplicateProject(ctx context.Context, srcPID int64) (*Project, error) {
+	return s.duplicateProject(ctx, srcPID, 0)
+}
+
+func (s *Store) duplicateProject(ctx context.Context, srcPID, dstPID int64) (*Project, error) {
 	for {
-		// 先锁住当前 Source 的全部路径，再进入 Store.mu；路径发生变化时释放并重试，
-		// 避免出现 Store.mu → 等待 path lease 的反向锁序。
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		snapshot, err := s.ListSources(srcPID)
 		if err != nil {
-			return fmt.Errorf("list src sources: %w", err)
+			return nil, err
 		}
 		pathLease := s.AcquireSourcePathRead(sourceListPathStrings(snapshot))
+		s.invokeLifecycleTestHook("duplicateProjectPathLease")
 		s.mu.Lock()
 		currentSources, readErr := s.ListSources(srcPID)
 		if readErr != nil {
 			s.mu.Unlock()
 			pathLease.Release()
-			return fmt.Errorf("list src sources: %w", readErr)
+			return nil, readErr
 		}
 		if !sourceListCleanupPathsEqual(snapshot, currentSources) {
 			s.mu.Unlock()
 			pathLease.Release()
 			continue
 		}
-		err = s.duplicateProjectDataLocked(srcPID, dstPID, currentSources)
+		project, err := s.duplicateProjectDataLocked(ctx, srcPID, dstPID, currentSources)
 		s.mu.Unlock()
 		pathLease.Release()
-		return err
+		return project, err
 	}
 }
 
-func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []Source) error {
-
-	var srcExists, dstExists bool
-	if err := s.db.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM projects WHERE id=?),
-		EXISTS(SELECT 1 FROM projects WHERE id=?)`, srcPID, dstPID).Scan(&srcExists, &dstExists); err != nil {
-		return fmt.Errorf("check duplicate projects: %w", err)
-	}
-	if !srcExists || !dstExists {
-		return fmt.Errorf("duplicate project missing: source=%t target=%t", srcExists, dstExists)
-	}
-
-	srcClips, err := s.ListClips(srcPID)
+func (s *Store) duplicateProjectDataLocked(ctx context.Context, srcPID, dstPID int64, srcSources []Source) (*Project, error) {
+	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("list src clips: %w", err)
+		return nil, err
+	}
+	defer tx.Rollback()
+	var sourceName, sourceAspect string
+	var sourceFPS int
+	if err := tx.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", srcPID).Scan(&sourceName, &sourceAspect, &sourceFPS); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrProjectNotFound
+		}
+		return nil, err
+	}
+	var target Project
+	if dstPID == 0 {
+		target.Name = sourceName + "(副本)"
+		result, err := tx.Exec("INSERT INTO projects(name,aspect_ratio,history_epoch,project_fps) VALUES(?,?,1,?)", target.Name, sourceAspect, sourceFPS)
+		if err != nil {
+			return nil, err
+		}
+		dstPID, err = result.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+		s.invokeLifecycleTestHook("duplicateProjectInserted")
+	}
+	target.ID = dstPID
+	if err := tx.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", dstPID).Scan(&target.Name, &target.AspectRatio, &target.ProjectFPS); err != nil {
+		return nil, err
+	}
+	srcClips, err := listClips(tx, srcPID)
+	if err != nil {
+		return nil, fmt.Errorf("list src clips: %w", err)
 	}
 	sourceByID := make(map[int64]Source, len(srcSources))
 	for _, src := range srcSources {
@@ -693,32 +854,26 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 		}
 		src, ok := sourceByID[clip.SourceID]
 		if !ok {
-			return fmt.Errorf("resolve src source %d: not owned by project %d", clip.SourceID, srcPID)
+			return nil, fmt.Errorf("resolve src source %d: not owned by project %d", clip.SourceID, srcPID)
 		}
 		seenSourceIDs[clip.SourceID] = struct{}{}
 		referencedSources = append(referencedSources, src)
 	}
-	srcMarkers, err := s.ListMarkers(srcPID)
+	srcMarkers, err := listMarkers(tx, srcPID)
 	if err != nil {
-		return fmt.Errorf("list src markers: %w", err)
+		return nil, fmt.Errorf("list src markers: %w", err)
 	}
-	srcKfs, err := s.ListKeyframesByProject(srcPID)
+	srcKfs, err := listProjectKeyframes(tx, srcPID)
 	if err != nil {
-		return fmt.Errorf("list src keyframes: %w", err)
+		return nil, fmt.Errorf("list src keyframes: %w", err)
 	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	// 同一原 Source 只复制一次；物理文件路径保持共享。
 	sourceIDMap := make(map[int64]int64, len(referencedSources))
 	for _, src := range referencedSources {
 		newID, err := insertDuplicatedSource(tx, src, dstPID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		sourceIDMap[src.ID] = newID
 	}
@@ -728,7 +883,7 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 	for i, c := range srcClips {
 		newSourceID, ok := sourceIDMap[c.SourceID]
 		if !ok {
-			return fmt.Errorf("remap src source %d: mapping missing", c.SourceID)
+			return nil, fmt.Errorf("remap src source %d: mapping missing", c.SourceID)
 		}
 		scale := c.Scale
 		if scale == 0 {
@@ -738,10 +893,10 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 		if fitMode == "" {
 			fitMode = "contain"
 		}
-		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse)
+		r, err := tx.Exec(`INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			dstPID, newSourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec)
 		if err != nil {
-			return fmt.Errorf("insert clip: %w", err)
+			return nil, fmt.Errorf("insert clip: %w", err)
 		}
 		newID, _ := r.LastInsertId()
 		clipIDMap[c.ID] = newID
@@ -751,7 +906,7 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 	for _, m := range srcMarkers {
 		if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
 			dstPID, m.PositionSec, m.Label, m.Color); err != nil {
-			return fmt.Errorf("insert marker: %w", err)
+			return nil, fmt.Errorf("insert marker: %w", err)
 		}
 	}
 
@@ -763,17 +918,33 @@ func (s *Store) duplicateProjectDataLocked(srcPID, dstPID int64, srcSources []So
 		}
 		if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
 			newClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
-			return fmt.Errorf("insert keyframe: %w", err)
+			return nil, fmt.Errorf("insert keyframe: %w", err)
 		}
 	}
 
-	return tx.Commit()
+	if len(srcClips)+len(srcMarkers)+len(srcKfs) > 0 {
+		if err := advanceHistoryVersion(tx, dstPID, false); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.QueryRow("SELECT version FROM projects WHERE id=?", dstPID).Scan(&target.Version); err != nil {
+		return nil, err
+	}
+	s.invokeLifecycleTestHook("duplicateProjectBeforeCommit")
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &target, nil
 }
 
 func (s *Store) GetProject(id int64) (*Project, error) {
+	return getProject(s.db, id)
+}
+
+func getProject(q historyQueryer, id int64) (*Project, error) {
 	var p Project
-	err := s.db.QueryRow("SELECT id,name,aspect_ratio,version FROM projects WHERE id=?", id).
-		Scan(&p.ID, &p.Name, &p.AspectRatio, &p.Version)
+	err := q.QueryRow("SELECT id,name,aspect_ratio,version,project_fps FROM projects WHERE id=?", id).
+		Scan(&p.ID, &p.Name, &p.AspectRatio, &p.Version, &p.ProjectFPS)
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +952,11 @@ func (s *Store) GetProject(id int64) (*Project, error) {
 }
 
 func (s *Store) ListProjects() ([]Project, error) {
-	rows, err := s.db.Query("SELECT id,name FROM projects ORDER BY id DESC")
+	return s.listProjects(false)
+}
+
+func (s *Store) listProjects(archived bool) ([]Project, error) {
+	rows, err := s.db.Query("SELECT id,name,history_epoch FROM projects WHERE archived=? ORDER BY id DESC", archived)
 	if err != nil {
 		return nil, err
 	}
@@ -789,7 +964,7 @@ func (s *Store) ListProjects() ([]Project, error) {
 	out := make([]Project, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var p Project
-		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.HistoryEpoch); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -798,25 +973,90 @@ func (s *Store) ListProjects() ([]Project, error) {
 }
 
 func (s *Store) CreateSource(projectID int64, path string) (*Source, error) {
-	return s.createSource(projectID, path, "", false)
+	return s.createSource(projectID, path, "", "", "", "", "", false)
 }
 
 // CreateSourceWithQuickHash 在创建 pending source 时一并写入请求阶段的快速指纹。
 // 这样同一项目的后续并发导入可以看到候选记录，不必等待后台完整 hash 完成。
 func (s *Store) CreateSourceWithQuickHash(projectID int64, path, quickHash string) (*Source, error) {
-	return s.createSource(projectID, path, quickHash, true)
+	return s.CreateSourceWithImportLocation(projectID, path, quickHash, "")
 }
 
-func (s *Store) createSource(projectID int64, path, quickHash string, requireProject bool) (*Source, error) {
+// CreateSourceWithImportLocation binds a source to the file inspected for import.
+func (s *Store) CreateSourceWithImportLocation(projectID int64, path, quickHash, location string) (*Source, error) {
+	return s.createSource(projectID, path, quickHash, "", "", "", location, true)
+}
+
+func (s *Store) CreateUploadedSource(projectID int64, path, displayName, contentHash string) (*Source, error) {
+	return s.createSource(projectID, path, "", contentHash, displayName, filepath.Base(path), "", true)
+}
+
+// FindUploadReceiptSource 优先核对创建时登记的上传归属。没有归属的旧凭据
+// 只能在项目、路径、摘要和导入代次唯一匹配时恢复。
+func (s *Store) FindUploadReceiptSource(projectID int64, path, alternatePath, digest, sourceKey string, receiptGeneration int64) (int64, string, int64, error) {
+	bindingRequired := sourceKey != ""
+	if !bindingRequired {
+		sourceKey = filepath.Base(path)
+	}
+	var id int64
+	var generation int64
+	var status, storedPath, storedDigest string
+	err := s.db.QueryRow(`SELECT id,status,import_generation,path,content_hash FROM sources WHERE project_id=? AND upload_key=? AND upload_key<>''`,
+		projectID, sourceKey).Scan(&id, &status, &generation, &storedPath, &storedDigest)
+	if err == nil {
+		if (storedPath == path || storedPath == alternatePath) && (storedDigest == "" || storedDigest == digest) {
+			return id, status, generation, nil
+		}
+		return 0, "", 0, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, "", 0, err
+	}
+	if bindingRequired {
+		return 0, "", 0, nil
+	}
+	var matches int
+	err = s.db.QueryRow(`SELECT count(*),coalesce(min(id),0),coalesce(min(status),'') FROM sources WHERE project_id=? AND path IN (?,?)
+		AND upload_key='' AND import_generation=? AND (content_hash='' OR content_hash=?)`,
+		projectID, path, alternatePath, receiptGeneration, digest).Scan(&matches, &id, &status)
+	if err != nil {
+		return 0, "", 0, err
+	}
+	if matches > 1 {
+		return 0, "", 0, ErrAmbiguousUploadReceipt
+	}
+	return id, status, receiptGeneration, nil
+}
+
+// ResumeUnpublishedUpload 恢复当前凭据，或在用户重传失败素材时原子接管为下一代次。
+func (s *Store) ResumeUnpublishedUpload(id, projectID int64, path, sourceKey, digest string, expectedGeneration, generation int64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='pending',import_generation=?,upload_key=?
+		WHERE id=? AND project_id=? AND path=? AND import_generation=?
+		AND upload_key IN ('',?) AND (content_hash='' OR content_hash=?)
+		AND (status='failed' OR (status='pending' AND import_generation=?))`, generation, sourceKey, id, projectID, path, expectedGeneration, sourceKey, digest, generation))
+}
+
+// DiscardUnpublishedUpload 撤销尚未交付给客户端、也没有成功发布文件的待导入记录。
+func (s *Store) DiscardUnpublishedUpload(id, projectID int64, path string) error {
+	_, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND path=? AND import_generation=1 AND status='pending'
+		AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=sources.id)`, id, projectID, path)
+	return err
+}
+
+func (s *Store) createSource(projectID int64, path, quickHash, contentHash, displayName, uploadKey, location string, requireProject bool) (*Source, error) {
 	pathLease := s.AcquireSourcePathRead([]string{path})
 	defer pathLease.Release()
+	if !requireProject {
+		// CreateSource accepts the current entry without a prior fingerprint.
+		location = SourceFileLocation(path, nil)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := "INSERT INTO sources(project_id,path,quick_hash,status) VALUES(?,?,?,'pending')"
-	args := []any{projectID, path, quickHash}
+	query := "INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,original_location,status) VALUES(?,?,?,?,?,?,?,'pending')"
+	args := []any{projectID, path, quickHash, contentHash, displayName, uploadKey, location}
 	if requireProject {
-		query = `INSERT INTO sources(project_id,path,quick_hash,status)
-			SELECT ?, ?, ?, 'pending'
+		query = `INSERT INTO sources(project_id,path,quick_hash,content_hash,display_name,upload_key,original_location,status)
+			SELECT ?, ?, ?, ?, ?, ?, ?, 'pending'
 			WHERE EXISTS (SELECT 1 FROM projects WHERE id=?)`
 		args = append(args, projectID)
 	}
@@ -830,7 +1070,7 @@ func (s *Store) createSource(projectID int64, path, quickHash string, requirePro
 		return nil, ErrProjectNotFound
 	}
 	id, _ := r.LastInsertId()
-	return &Source{ID: id, ProjectID: projectID, Path: path, QuickHash: quickHash, Status: "pending"}, nil
+	return &Source{ID: id, ProjectID: projectID, Path: path, DisplayName: displayName, UploadKey: uploadKey, QuickHash: quickHash, ContentHash: contentHash, Status: "pending", OriginalLocation: location}, nil
 }
 
 func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float64, status string) error {
@@ -847,8 +1087,8 @@ func (s *Store) UpdateSourceProxy(id int64, proxyPath string, durationSec float6
 func (s *Store) UpdateSourceMeta(id int64, m SourceMeta) error {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id)
 	if err != nil {
 		return err
 	}
@@ -874,13 +1114,20 @@ func (s *Store) GetSourceImportGeneration(id int64) (int64, error) {
 	return generation, err
 }
 
-// UpdateSourceMetaIfGeneration 只允许当前项目和当前导入代次提交元数据。
+// FailPendingSourceImport 保留原有素材元数据，只结束仍在等待的当前任务。
+func (s *Store) FailPendingSourceImport(id, projectID, generation int64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE sources SET status='failed'
+		WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`, id, projectID, generation))
+}
+
+// UpdateSourceMetaIfGeneration 只允许当前项目和代次仍待导入的任务提交元数据。
 // 返回 false 表示任务已陈旧、Source 已删除或项目归属已变化，不是数据库执行错误。
 func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND project_id=? AND import_generation=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, projectID, generation)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,
+		original_location=COALESCE(NULLIF(original_location,''),?) WHERE id=? AND project_id=? AND import_generation=? AND status='pending'`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, m.OriginalLocation, id, projectID, generation)
 	if err != nil {
 		return false, err
 	}
@@ -893,21 +1140,8 @@ func (s *Store) UpdateSourceMetaIfGeneration(id, projectID, generation int64, m 
 func (s *Store) UpdateSourceMetaIfGenerationAndCurrent(id, projectID, generation int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, projectID, generation, expectedPath, expectedContentHash)
-	if err != nil {
-		return false, err
-	}
-	n, err := r.RowsAffected()
-	return n == 1, err
-}
-
-// UpdateSourceProxyIfGeneration 只允许当前项目和当前导入代次更新阶段状态。
-func (s *Store) UpdateSourceProxyIfGeneration(id, projectID, generation int64, proxyPath string, durationSec float64, status string) (bool, error) {
-	pathLease := s.sourcePathReadLeaseForUpdate(id, proxyPath)
-	defer pathLease.Release()
-	r, err := s.db.Exec("UPDATE sources SET proxy_path=?,duration_sec=?,status=? WHERE id=? AND project_id=? AND import_generation=?",
-		proxyPath, durationSec, status, id, projectID, generation)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND project_id=? AND import_generation=? AND path=? AND content_hash=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, projectID, generation, expectedPath, expectedContentHash)
 	if err != nil {
 		return false, err
 	}
@@ -940,8 +1174,8 @@ func (s *Store) IsSourceImportCurrent(id, projectID, generation int64) (bool, er
 func (s *Store) UpdateSourceMetaIfCurrent(id int64, expectedPath, expectedContentHash string, m SourceMeta) (bool, error) {
 	pathLease := s.sourcePathReadLeaseForUpdate(id, expectedPath, m.Proxy720, m.Proxy480, m.StripDir, m.WaveformPath)
 	defer pathLease.Release()
-	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=? WHERE id=? AND path=? AND content_hash=?`,
-		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, id, expectedPath, expectedContentHash)
+	r, err := s.db.Exec(`UPDATE sources SET quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=? WHERE id=? AND path=? AND content_hash=?`,
+		m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, m.Status, m.WaveformPath, m.HasAudio, id, expectedPath, expectedContentHash)
 	if err != nil {
 		return false, err
 	}
@@ -962,11 +1196,18 @@ func (s *Store) UpdateSourceProxyIfCurrent(id int64, expectedPath, expectedConte
 	return n == 1, err
 }
 
-func (s *Store) GetSource(id int64) (*Source, error) {
+const sourceSelectFields = "id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,input_duration_sec,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,upload_key,original_location"
+
+func scanSource(row interface{ Scan(...any) error }) (Source, error) {
 	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE id=?", id).
-		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath)
+	err := row.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
+		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.FileModTimeNS, &src.InputDurationSec,
+		&src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath, &src.HasAudio, &src.DisplayName, &src.UploadKey, &src.OriginalLocation)
+	return src, err
+}
+
+func (s *Store) GetSource(id int64) (*Source, error) {
+	src, err := scanSource(s.db.QueryRow("SELECT "+sourceSelectFields+" FROM sources WHERE id=?", id))
 	if err != nil {
 		return nil, err
 	}
@@ -974,10 +1215,7 @@ func (s *Store) GetSource(id int64) (*Source, error) {
 }
 
 func (s *Store) FindSourceByHash(projectID int64, hash string) (*Source, error) {
-	var src Source
-	err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash).Scan(
-		&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-		&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath)
+	src, err := scanSource(s.db.QueryRow("SELECT "+sourceSelectFields+" FROM sources WHERE project_id=? AND quick_hash=?", projectID, hash))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -992,9 +1230,9 @@ type sourceExecutor interface {
 }
 
 func insertDuplicatedSource(exec sourceExecutor, src Source, targetProjectID int64) (int64, error) {
-	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	r, err := exec.Exec(`INSERT INTO sources(project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,file_mtime_ns,input_duration_sec,proxy480,strip_dir,bitrate,waveform_path,has_audio,display_name,original_location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		targetProjectID, src.Path, src.ProxyPath, src.DurationSec, src.Status,
-		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath)
+		src.QuickHash, src.ContentHash, src.Codec, src.Width, src.Height, src.Fps, src.Rotation, src.IsHDR, src.FrameCount, src.FileSize, src.FileModTimeNS, src.InputDurationSec, src.Proxy480, src.StripDir, src.Bitrate, src.WaveformPath, src.HasAudio, src.DisplayName, src.OriginalLocation)
 	if err != nil {
 		return 0, fmt.Errorf("insert duplicated source: %w", err)
 	}
@@ -1056,17 +1294,37 @@ func (s *Store) DeleteSourceIfUnreferenced(id int64) (bool, error) {
 	return n == 1, err
 }
 
+// DeleteDuplicateSourceIfCurrent 仅在当前代次仍有同项目、同完整内容的 ready 源时删除临时源。
+func (s *Store) DeleteDuplicateSourceIfCurrent(id, projectID, generation, candidateID int64, contentHash string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.db.Exec(`DELETE FROM sources WHERE id=? AND project_id=? AND import_generation=?
+		AND EXISTS (SELECT 1 FROM projects WHERE id=?)
+		AND NOT EXISTS (SELECT 1 FROM clips WHERE source_id=?)
+		AND EXISTS (SELECT 1 FROM sources AS candidate WHERE candidate.id=? AND candidate.id<>sources.id
+			AND candidate.project_id=? AND candidate.status='ready' AND candidate.content_hash=? AND candidate.content_hash<>'')`,
+		id, projectID, generation, projectID, id, candidateID, projectID, contentHash)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) ListSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE project_id=? ORDER BY id", projectID)
+	return listSources(s.db, projectID)
+}
+
+func listSources(q historyQueryer, projectID int64) ([]Source, error) {
+	rows, err := q.Query("SELECT "+sourceSelectFields+" FROM sources WHERE project_id=? ORDER BY id", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1078,16 +1336,15 @@ func (s *Store) ListSources(projectID int64) ([]Source, error) {
 // 转移功能需扫描全部 source 更新 proxy_path/strip_dir/waveform_path，
 // 不限项目范围（与 cleanup.Run 全盘扫描 shouldDeleteCleanupFile 一致）。
 func (s *Store) ListAllSources() ([]Source, error) {
-	rows, err := s.db.Query("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources ORDER BY id")
+	rows, err := s.db.Query("SELECT " + sourceSelectFields + " FROM sources ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Source, 0, 64)
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)
@@ -1229,7 +1486,12 @@ func (s *Store) GetSourceRefCount(sourceID int64) (int, error) {
 // OrphanSources 返回 projectID 下没有任何项目 clip 引用的源(供清理提示用)。
 // Source 归属仍限定在 projectID，但引用判断必须覆盖所有项目，保护历史跨项目引用。
 func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
-	rows, err := s.db.Query(`SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT `+sourceSelectFields+`
 		FROM sources AS src
 		WHERE src.project_id=?
 		  AND NOT EXISTS (SELECT 1 FROM clips AS c WHERE c.source_id=src.id)`, projectID)
@@ -1239,49 +1501,51 @@ func (s *Store) OrphanSources(projectID int64) ([]Source, error) {
 	defer rows.Close()
 	out := make([]Source, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var src Source
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
+		src, err := scanSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, src)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > 0 {
+		references, err := historySourceIDs(tx, 0)
+		if err != nil {
+			return nil, err
+		}
+		out = slices.DeleteFunc(out, func(src Source) bool { return references[src.ID] })
+	}
+	return out, tx.Commit()
 }
 
-// deleteOrphanSourceLocked 在调用方已持有 Store.mu 时删除 Source，并可在删除成功后执行 callback。
-// callback 接收删除前在同一锁内读取的当前 Source 快照，保证物理 cleanup 不使用锁外旧路径。
-func (s *Store) deleteOrphanSourceLocked(id, projectID int64, afterDelete func(Source)) (deleted bool, err error) {
-	var src Source
-	if err := s.db.QueryRow("SELECT id,project_id,path,proxy_path,duration_sec,status,quick_hash,content_hash,codec,width,height,fps,rotation,is_hdr,frame_count,file_size,proxy480,strip_dir,bitrate,waveform_path FROM sources WHERE id=?", id).
-		Scan(&src.ID, &src.ProjectID, &src.Path, &src.ProxyPath, &src.DurationSec, &src.Status,
-			&src.QuickHash, &src.ContentHash, &src.Codec, &src.Width, &src.Height, &src.Fps, &src.Rotation, &src.IsHDR, &src.FrameCount, &src.FileSize, &src.Proxy480, &src.StripDir, &src.Bitrate, &src.WaveformPath); err != nil {
-		return false, err
-	}
-	if src.ProjectID != projectID {
-		return false, nil
-	}
-	s.invokeLifecycleTestHook("beforeOrphanSourceDelete")
-	res, err := s.db.Exec(`DELETE FROM sources
-		WHERE id=?
-		  AND project_id=?
-		  AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)`, id, projectID, id)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 1 && afterDelete != nil {
-		afterDelete(src)
-	}
-	return n == 1, nil
-}
-
-// DeleteOrphanSource 原子删除指定孤儿源（无任何项目 clip 引用的源）(切片42)。
-// Store.mu 覆盖 Source 快照、全局 NOT EXISTS DELETE 和调用方 callback，避免删除与新引用/浅拷贝交错。
+// DeleteOrphanSource 删除没有活动片段或历史引用的孤儿 Source。
 func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.deleteOrphanSourceLocked(id, projectID, nil)
+	err = s.WithLock(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := preserveHistorySource(tx, id); err != nil {
+			return err
+		}
+		s.invokeLifecycleTestHook("beforeOrphanSourceDelete")
+		deleted, err = deleteOrphanSourceTx(tx, id, projectID)
+		if err != nil || !deleted {
+			return err
+		}
+		return tx.Commit()
+	})
+	return deleted && err == nil, err
+}
+
+func deleteOrphanSourceTx(tx *sql.Tx, id, projectID int64) (bool, error) {
+	return rowChanged(tx.Exec(`DELETE FROM sources
+		WHERE id=? AND project_id=?
+		  AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)`, id, projectID, id))
 }
 
 // CountSourcesByPath 返回引用指定路径的 source 数量（跨所有项目）(P0-1 修复)。
@@ -1289,23 +1553,267 @@ func (s *Store) DeleteOrphanSource(id, projectID int64) (deleted bool, err error
 // 不能物理删除（DuplicateSourceToProject 复制路径字段但不复制物理文件）。
 // 任意一个路径字段（path/proxy_path/proxy480/strip_dir/waveform_path）匹配即视为引用。
 func (s *Store) CountSourcesByPath(path string) (int, error) {
-	if path == "" {
+	return s.CountSourcesByPathExcept(path, 0)
+}
+
+func (s *Store) CountSourcesByPathExcept(path string, exceptID int64) (int, error) {
+	return s.countSourcesByPaths([]SourceCleanupPath{{Path: path}}, exceptID, false)
+}
+
+var ErrSourceReferencesUnavailable = errors.New("an original source cannot be inspected")
+
+// CheckSourcePathReferences is used before deleting originals or files that a
+// project could have imported through a different mount. An offline path
+// cannot rule out such a reference, even if its name differs.
+func (s *Store) CheckSourcePathReferences(paths []SourceCleanupPath) (int, error) {
+	return s.CheckSourcePathReferencesExcept(paths, 0)
+}
+
+func (s *Store) CheckSourcePathReferencesExcept(paths []SourceCleanupPath, exceptID int64) (int, error) {
+	return s.countSourcesByPaths(paths, exceptID, true)
+}
+
+func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, checkOriginals bool) (int, error) {
+	stats := make(sourcePathStats)
+	identities := make(sourceIdentityCache)
+	fingerprints := make(sourceFingerprintCache)
+	targets := make([]sourceReferenceTarget, 0, len(paths))
+	for _, path := range paths {
+		if key := sourcePathKey(path.Path); key != "" {
+			target := sourceReferenceTarget{sourcePathLocation: stats.location(key)}
+			if sameSourceFileVersion(path.VerifiedFile, target.info) {
+				target.quick = sourceDigest{value: path.VerifiedQuickHash, read: path.VerifiedQuickHash != ""}
+				target.full = sourceDigest{value: path.VerifiedContentHash, read: path.VerifiedContentHash != ""}
+			}
+			if path.VerifiedQuickHash != "" && !target.full.read {
+				// A sampled export must not be read in full to rule out a legacy alias.
+				target.full = sourceDigest{err: ErrSourceReferencesUnavailable, read: true}
+			}
+			if checkOriginals && path.IsDir && target.info != nil && target.info.IsDir() {
+				// A generated thumbnail directory is flat. Check its files,
+				// including originals that were registered via an offline alias.
+				entries, err := os.ReadDir(key)
+				if err == nil && !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return !entry.Type().IsRegular() }) {
+					target.inspectedDirectory = true
+					for _, entry := range entries {
+						targets = append(targets, sourceReferenceTarget{sourcePathLocation: stats.location(filepath.Join(key, entry.Name()))})
+					}
+				}
+			}
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 {
 		return 0, nil
 	}
-	// v4.5 P1-PERF-1: 五列 OR 无法使用单列索引，改 UNION 让每段走独立索引；
-	// UNION（非 ALL）按 id 去重，避免同一行多列碰巧同值时重复计数。
-	var n int
-	if err := s.db.QueryRow(`
-SELECT COUNT(*) FROM (
-  SELECT id FROM sources WHERE path=?
-  UNION SELECT id FROM sources WHERE proxy_path=?
-  UNION SELECT id FROM sources WHERE proxy480=?
-  UNION SELECT id FROM sources WHERE strip_dir=?
-  UNION SELECT id FROM sources WHERE waveform_path=?
-)`, path, path, path, path, path).Scan(&n); err != nil {
+	sources, err := s.ListAllSources()
+	if err != nil {
 		return 0, err
 	}
+	n := 0
+	unavailable := false
+nextSource:
+	for _, src := range sources {
+		if src.ID == exceptID {
+			// Explicit orphan cleanup excludes its own reference, but must
+			// still reject a different file presented at that recorded path.
+			if checkOriginals && stats.stat(sourcePathKey(src.Path)) != nil &&
+				(!sourceOriginalAvailable(src, stats, fingerprints) || originalLocationChanged(src, stats, identities)) {
+				unavailable = true
+			}
+			continue
+		}
+		for _, asset := range sourcePathStrings(src) {
+			if asset == "" {
+				continue
+			}
+			location := stats.location(sourcePathKey(asset))
+			for _, target := range targets {
+				if target.overlaps(location) {
+					n++
+					continue nextSource
+				}
+			}
+		}
+		if checkOriginals && !unavailable && src.Path != "" && originalMayNeedTarget(src, stats, identities, fingerprints, targets) {
+			// A failed upload can leave a placeholder without an original.
+			// A previously indexed source or any timeline reference still
+			// needs protection while its mount is unavailable.
+			if src.Status == "ready" || src.Status == "missing" || src.QuickHash != "" || src.ContentHash != "" || src.FrameCount > 0 || src.DurationSec > 0 {
+				unavailable = true
+			} else {
+				clips, err := s.GetSourceRefCount(src.ID)
+				if err != nil {
+					return 0, err
+				}
+				if clips > 0 {
+					unavailable = true
+				} else {
+					unavailable, err = s.SourceHasHistory(src.ID)
+					if err != nil {
+						return 0, err
+					}
+				}
+			}
+		}
+	}
+	if n == 0 && unavailable {
+		return 0, ErrSourceReferencesUnavailable
+	}
 	return n, nil
+}
+
+type sourceDigest struct {
+	value string
+	err   error
+	read  bool
+}
+
+type sourceReferenceTarget struct {
+	sourcePathLocation
+	quick, full        sourceDigest
+	inspectedDirectory bool
+}
+
+type sourceFingerprintKey struct {
+	path  string
+	quick bool
+}
+
+type sourceFingerprintCache map[sourceFingerprintKey]sourceDigest
+
+func (cache sourceFingerprintCache) read(path string, info os.FileInfo, quick bool) (string, error) {
+	key := sourceFingerprintKey{path, quick}
+	if result, ok := cache[key]; ok {
+		return result.value, result.err
+	}
+	value, err := readSourceFingerprint(path, info, quick)
+	cache[key] = sourceDigest{value: value, err: err}
+	return value, err
+}
+
+func (t *sourceReferenceTarget) fingerprint(quick bool) (string, error) {
+	result := &t.full
+	if quick {
+		result = &t.quick
+	}
+	if !result.read {
+		result.value, result.err = readSourceFingerprint(t.key, t.info, quick)
+		result.read = true
+	}
+	return result.value, result.err
+}
+
+func originalLocationChanged(src Source, stats sourcePathStats, identities sourceIdentityCache) bool {
+	file, _, _ := strings.Cut(src.OriginalLocation, "|")
+	return file != "" && identities.identify(sourcePathKey(src.Path), stats) != file
+}
+
+func originalMayNeedTarget(src Source, stats sourcePathStats, identities sourceIdentityCache, fingerprints sourceFingerprintCache, targets []sourceReferenceTarget) bool {
+	path := sourcePathKey(src.Path)
+	info := stats.stat(path)
+	if original, registeredPath, _ := strings.Cut(src.OriginalLocation, "|"); original != "" {
+		if identities.identify(path, stats) == original {
+			// Physical overlap was already checked. The registered file is still mounted.
+			return false
+		}
+		parent, name, _ := strings.Cut(registeredPath, "|")
+		volume := identityVolume(original)
+		for _, target := range targets {
+			identity := identities.identify(target.key, stats)
+			if target.inspectedDirectory && identity != "" && identity != parent {
+				continue // Its actual files are checked below with the other targets.
+			}
+			if identity == "" || !target.info.Mode().IsRegular() || identity == original ||
+				identityVolume(identity) != volume ||
+				(parent != "" && name == filepath.Base(target.key) &&
+					identities.identify(filepath.Dir(target.key), stats) == parent) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Old rows have no filesystem identity. Contents alone cannot prove that
+	// a second file on a different mount is the registered original.
+	if info == nil || !info.Mode().IsRegular() {
+		return true
+	}
+	want, quick := storedSourceFingerprint(src)
+	size := src.FileSize
+	if size == 0 {
+		size = info.Size()
+	}
+	for i := range targets {
+		target := &targets[i]
+		if target.info == nil || !target.info.Mode().IsRegular() || size != target.info.Size() {
+			continue
+		}
+		if want == "" {
+			var err error
+			want, err = fingerprints.read(path, info, true)
+			if err != nil {
+				return true
+			}
+			quick = true
+		}
+		got, err := target.fingerprint(quick)
+		if err != nil || got == want {
+			return true
+		}
+	}
+	return !sourceOriginalAvailable(src, stats, fingerprints)
+}
+
+func storedSourceFingerprint(src Source) (digest string, quick bool) {
+	for i, value := range []string{src.ContentHash, src.QuickHash} {
+		if len(value) == 64 {
+			if _, err := hex.DecodeString(value); err == nil {
+				return value, i == 1
+			}
+		}
+	}
+	return "", false
+}
+
+func sourceOriginalAvailable(src Source, stats sourcePathStats, fingerprints sourceFingerprintCache) bool {
+	path := sourcePathKey(src.Path)
+	info := stats.stat(path)
+	if info == nil || !info.Mode().IsRegular() || (src.FileSize > 0 && info.Size() != src.FileSize) {
+		return false
+	}
+	want, quick := storedSourceFingerprint(src)
+	if want == "" {
+		return true
+	}
+	got, err := fingerprints.read(path, info, quick)
+	return err == nil && got == want
+}
+
+func sameSourceFileVersion(before, after os.FileInfo) bool {
+	return before != nil && after != nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
+func readSourceFingerprint(path string, info os.FileInfo, quick bool) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil || !sameSourceFileVersion(info, before) {
+		return "", ErrSourceReferencesUnavailable
+	}
+	fingerprint := media.ContentHashFile
+	if quick {
+		fingerprint = media.QuickHashFile
+	}
+	got, err := fingerprint(file)
+	after, statErr := file.Stat()
+	if err != nil || statErr != nil || !sameSourceFileVersion(info, after) {
+		return "", ErrSourceReferencesUnavailable
+	}
+	return got, nil
 }
 
 // MarkSourceMissing 把源标记为缺失，用于文件不可访问时。
@@ -1345,8 +1853,8 @@ func (s *Store) RelinkSource(id int64, newPath string, m SourceMeta) error {
 	if status == "" {
 		status = "ready"
 	}
-	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,import_generation=import_generation+1 WHERE id=?`,
-		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, id)
+	r, err := s.db.Exec(`UPDATE sources SET path=?,quick_hash=?,content_hash=?,codec=?,width=?,height=?,fps=?,rotation=?,is_hdr=?,frame_count=?,file_size=?,file_mtime_ns=?,input_duration_sec=?,proxy_path=?,proxy480=?,strip_dir=?,duration_sec=?,bitrate=?,status=?,waveform_path=?,has_audio=?,original_location=?,import_generation=import_generation+1 WHERE id=?`,
+		newPath, m.QuickHash, m.ContentHash, m.Codec, m.Width, m.Height, m.Fps, m.Rotation, m.IsHDR, m.FrameCount, m.FileSize, m.FileModTimeNS, m.InputDurationSec, m.Proxy720, m.Proxy480, m.StripDir, m.DurationSec, m.Bitrate, status, m.WaveformPath, m.HasAudio, m.OriginalLocation, id)
 	if err != nil {
 		return err
 	}
@@ -1390,6 +1898,9 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
+	if err := advanceHistoryVersion(tx, projectID, false); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -1398,7 +1909,11 @@ func (s *Store) AppendClipWithFPS(projectID, sourceID int64, inFrame, outFrame, 
 }
 
 func (s *Store) ListClips(projectID int64) ([]Clip, error) {
-	rows, err := s.db.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
+	return listClips(s.db, projectID)
+}
+
+func listClips(q historyQueryer, projectID int64) ([]Clip, error) {
+	rows, err := q.Query("SELECT id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec FROM clips WHERE project_id=? ORDER BY sort_order", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1406,7 +1921,7 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 	out := make([]Clip, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
 		var c Clip
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse); err != nil {
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SourceID, &c.InFrame, &c.OutFrame, &c.SortOrder, &c.TX, &c.TY, &c.Scale, &c.Rotation, &c.FitMode, &c.FlipH, &c.FlipV, &c.GroupID, &c.FrameFPS, &c.Speed, &c.Volume, &c.Muted, &c.Brightness, &c.Contrast, &c.Saturation, &c.Temperature, &c.Tint, &c.FadeInSec, &c.FadeOutSec, &c.Reverse, &c.FreezeDurationSec); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -1420,59 +1935,84 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 //   - 已迁移(frame_fps>0)的跳过，保证幂等
 //   - 源 fps 无效时回退 fallbackFPS
 func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
-	// 使用 COALESCE 将孤立 clip 的 NULL fps 转为 0，避免 Scan 到 float64 报错
-	rows, err := s.db.Query(`SELECT c.id, c.in_frame, c.out_frame, COALESCE(s.fps, 0)
-		FROM clips c LEFT JOIN sources s ON c.source_id = s.id
-		WHERE c.frame_fps = 0`)
-	if err != nil {
-		return err
+	if fallbackFPS <= 0 {
+		fallbackFPS = 30
 	}
-	type mig struct {
-		id       int64
-		inFrame  int
-		outFrame int
-		srcFps   float64
-	}
-	var migs []mig
-	for rows.Next() {
-		var m mig
-		if err := rows.Scan(&m.id, &m.inFrame, &m.outFrame, &m.srcFps); err != nil {
-			rows.Close()
+	return s.WithLock(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
 			return err
 		}
-		migs = append(migs, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
+		defer tx.Rollback()
+		rows, err := tx.Query(`SELECT c.id,c.project_id,c.in_frame,c.out_frame,COALESCE(s.fps,0)
+			FROM clips c LEFT JOIN sources s ON s.id=c.source_id WHERE c.frame_fps=0`)
+		if err != nil {
+			return err
+		}
+		type migration struct {
+			id, projectID int64
+			in, out       int
+			sourceFPS     float64
+		}
+		var migrations []migration
+		for rows.Next() {
+			var change migration
+			if err := rows.Scan(&change.id, &change.projectID, &change.in, &change.out, &change.sourceFPS); err != nil {
+				rows.Close()
+				return err
+			}
+			migrations = append(migrations, change)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		changed := make(map[int64]bool)
+		for _, item := range migrations {
+			fps, in, out := migratedFrameFPS(item.sourceFPS, fallbackFPS, item.in, item.out)
+			if _, err := tx.Exec("UPDATE clips SET in_frame=?,out_frame=?,frame_fps=? WHERE id=?", in, out, fps, item.id); err != nil {
+				return err
+			}
+			changed[item.projectID] = true
+		}
+		sourceRates := make(map[int64]float64)
+		if err := migrateHistorySnapshots(tx, changed, func(data *SnapshotData) (bool, error) {
+			updated := false
+			for i := range data.Clips {
+				clip := &data.Clips[i]
+				if clip.FrameFPS != 0 {
+					continue
+				}
+				rate, found := sourceRates[clip.SourceID]
+				if !found {
+					err := tx.QueryRow("SELECT fps FROM sources WHERE id=?", clip.SourceID).Scan(&rate)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return false, err
+					}
+					sourceRates[clip.SourceID] = rate
+				}
+				clip.FrameFPS, clip.InFrame, clip.OutFrame = migratedFrameFPS(rate, fallbackFPS, clip.InFrame, clip.OutFrame)
+				updated = true
+			}
+			return updated, nil
+		}); err != nil {
+			return err
+		}
+		return finishHistoryMigration(tx, changed)
+	})
+}
 
-	// UPDATE 循环放入事务，保证原子性
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+func migratedFrameFPS(sourceFPS float64, fallbackFPS, in, out int) (int, int, int) {
+	fps := fallbackFPS
+	if sourceFPS >= 1 && sourceFPS <= 1000 {
+		fps = int(math.Round(sourceFPS))
 	}
-	defer tx.Rollback()
-	for _, m := range migs {
-		// 计算源真实 fps：优先源 fps(四舍五入取整)，无效时回退默认
-		fps := fallbackFPS
-		if m.srcFps >= 1 {
-			fps = int(math.Round(m.srcFps))
-		}
-		var newIn, newOut int
-		if fps == 30 {
-			// 30fps 源：帧号本就正确，仅标记
-			newIn, newOut = m.inFrame, m.outFrame
-		} else {
-			// 非 30fps 源：按比例从 30fps 基准缩放为源真实 fps
-			newIn = int(math.Round(float64(m.inFrame) * float64(fps) / 30))
-			newOut = int(math.Round(float64(m.outFrame) * float64(fps) / 30))
-		}
-		if _, err := tx.Exec("UPDATE clips SET in_frame=?, out_frame=?, frame_fps=? WHERE id=?", newIn, newOut, fps, m.id); err != nil {
-			return err
-		}
+	newIn := int(math.Round(float64(in) * float64(fps) / 30))
+	newOut := int(math.Round(float64(out) * float64(fps) / 30))
+	if out > in && newOut <= newIn {
+		newOut = newIn + 1
 	}
-	return tx.Commit()
+	return fps, newIn, newOut
 }
 
 // RecoverStaleStatus 进程启动时将不可能仍在进行的中间态标记为 failed（切片 88a）。
@@ -1571,8 +2111,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 		}
 		switch {
 		case c.ID != 0 && existing[c.ID] != 0:
-			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
-				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.ID, projectID, c.SourceID, projectID)
+			res, err := tx.Exec(`UPDATE clips SET source_id=?,in_frame=?,out_frame=?,sort_order=?,tx=?,ty=?,scale=?,rotation=?,fit_mode=?,flip_h=?,flip_v=?,group_id=?,frame_fps=?,speed=?,volume=?,muted=?,brightness=?,contrast=?,saturation=?,temperature=?,tint=?,fade_in_sec=?,fade_out_sec=?,reverse=?,freeze_duration_sec=? WHERE id=? AND project_id=? AND EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)`,
+				c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.ID, projectID, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1583,8 +2123,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 				return fmt.Errorf("source %d disappeared while updating clip %d", c.SourceID, c.ID)
 			}
 		case c.ID != 0:
-			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			res, err := tx.Exec("INSERT INTO clips(id,project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				c.ID, projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1595,8 +2135,8 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 				return fmt.Errorf("source %d disappeared while inserting clip %d", c.SourceID, c.ID)
 			}
 		default:
-			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
-				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), nzf(c.Volume, 1.0), c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.SourceID, projectID)
+			res, err := tx.Exec("INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale,rotation,fit_mode,flip_h,flip_v,group_id,frame_fps,speed,volume,muted,brightness,contrast,saturation,temperature,tint,fade_in_sec,fade_out_sec,reverse,freeze_duration_sec) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sources WHERE id=? AND project_id=?)",
+				projectID, c.SourceID, c.InFrame, c.OutFrame, i, c.TX, c.TY, scale, c.Rotation, fitMode, c.FlipH, c.FlipV, c.GroupID, c.FrameFPS, nzf(c.Speed, 1.0), c.Volume, c.Muted, c.Brightness, c.Contrast, c.Saturation, c.Temperature, c.Tint, c.FadeInSec, c.FadeOutSec, c.Reverse, c.FreezeDurationSec, c.SourceID, projectID)
 			if err != nil {
 				return err
 			}
@@ -1608,10 +2148,7 @@ func (s *Store) ReplaceClipsTx(tx *sql.Tx, projectID int64, clips []ClipInput) e
 			}
 		}
 	}
-	if _, err := tx.Exec("UPDATE projects SET version=COALESCE(version,0)+1 WHERE id=?", projectID); err != nil {
-		return err
-	}
-	return nil
+	return advanceHistoryVersion(tx, projectID, false)
 }
 
 // ReplaceClips 以 ID 保持的方式同步片段列表：
@@ -1650,43 +2187,47 @@ func (s *Store) CreateExport(projectID int64, file, params, status string) (*Exp
 	return &Export{ID: id, ProjectID: projectID, File: file, Params: params, CreatedAt: now, Status: status}, nil
 }
 
+func (s *Store) SetExportOutputOwner(id, projectID int64, owner string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports SET output_owner=? WHERE id=? AND project_id=?
+		AND status='running' AND file='' AND output_owner=''`, owner, id, projectID))
+}
+
+const exportSelectFields = "id,project_id,file,display_name,params,created_at,status,error_code,last_error,finished_at,retry_count,progress,output_owner,output_fingerprint"
+
+func scanExport(row interface{ Scan(...any) error }) (*Export, error) {
+	var e Export
+	var ec, le, fa sql.NullString
+	err := row.Scan(&e.ID, &e.ProjectID, &e.File, &e.DisplayName, &e.Params, &e.CreatedAt, &e.Status,
+		&ec, &le, &fa, &e.RetryCount, &e.Progress, &e.OutputOwner, &e.OutputFingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.ErrorCode, e.LastError, e.FinishedAt = ec.String, le.String, fa.String
+	return &e, nil
+}
+
 func (s *Store) ListExports(projectID int64) ([]Export, error) {
-	rows, err := s.db.Query("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
+	rows, err := s.db.Query("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Export, 0, 64) // v4.4 P2-4: 预分配容量
 	for rows.Next() {
-		var e Export
-		// error_code/last_error/finished_at 可能为 NULL（旧记录或成功导出），用 sql.NullString 容错扫描
-		var ec, le, fa sql.NullString
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress); err != nil {
+		e, err := scanExport(rows)
+		if err != nil {
 			return nil, err
 		}
-		e.ErrorCode = ec.String
-		e.LastError = le.String
-		e.FinishedAt = fa.String
-		out = append(out, e)
+		out = append(out, *e)
 	}
 	return out, rows.Err()
 }
 
 func (s *Store) GetExport(id int64) (*Export, error) {
-	var e Export
-	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE id=?", id).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	e.ErrorCode = ec.String
-	e.LastError = le.String
-	e.FinishedAt = fa.String
-	return &e, nil
+	return scanExport(s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE id=?", id))
 }
 
 func (s *Store) UpdateExport(id int64, file, status string) error {
@@ -1694,14 +2235,37 @@ func (s *Store) UpdateExport(id int64, file, status string) error {
 	return err
 }
 
+func (s *Store) UpdateExportDisplayName(id int64, file, name string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports SET display_name=? WHERE id=? AND file=? AND status='done'`, name, id, file))
+}
+
 // UpdateExportResult v5.15 P-07: 更新导出终态结果（status/file/error_code/last_error/finished_at/progress）。
 // 用于导出 done/failed/cancelled 终态时一次性写入所有结果字段。
 // file 为空表示保持原值不变；errorCode/lastError 为空字符串表示清空（成功导出时清空错误信息）。
 // finishedAt 为空表示不设置结束时间（一般调用方传入 time.Now().UTC().Format(time.RFC3339)）。
 func (s *Store) UpdateExportResult(id int64, file, status, errorCode, lastError, finishedAt string, progress float64) error {
-	_, err := s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=? WHERE id=?`,
-		file, status, errorCode, lastError, finishedAt, progress, id)
+	updated, err := rowChanged(s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=? WHERE id=?`,
+		file, status, errorCode, lastError, finishedAt, progress, id))
+	if err == nil && !updated {
+		return sql.ErrNoRows
+	}
 	return err
+}
+
+// FinishRunningExport 仅结束同项目下仍在运行的任务，重试不得覆盖已登记的结果。
+func (s *Store) FinishRunningExport(projectID, id int64, file, status, errorCode, lastError, finishedAt string, progress float64) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports SET file=?,status=?,error_code=?,last_error=?,finished_at=?,progress=?
+		WHERE id=? AND project_id=? AND status='running' AND file=''`,
+		file, status, errorCode, lastError, finishedAt, progress, id, projectID))
+}
+
+// RegisterCompletedExport 提交已成功生成的成片，允许恢复启动中断标记。
+func (s *Store) RegisterCompletedExport(id, projectID int64, file, finishedAt, fingerprint string) (bool, error) {
+	return rowChanged(s.db.Exec(`UPDATE exports
+		SET file=?,status='done',error_code='',last_error='',finished_at=?,progress=1,output_fingerprint=?
+		WHERE id=? AND project_id=? AND file=''
+		  AND (status='running' OR (status='failed' AND error_code IN ('interrupted','registration_pending')))
+		  AND EXISTS (SELECT 1 FROM projects WHERE id=exports.project_id)`, file, finishedAt, fingerprint, id, projectID))
 }
 
 // UpdateExportProgress v5.15 P-07: 节流持久化导出进度（每 5% 或每 10s 调用一次）。
@@ -1720,20 +2284,7 @@ func (s *Store) UpdateExportRetryCount(id int64, retryCount int) error {
 // GetLastExport v5.15 P-07: 查询项目最近一条导出记录（用于 exportStatus 内存无状态时从 DB 恢复终态）。
 // 按 id DESC 排序取首条；项目无导出记录时返回 (nil, nil)。
 func (s *Store) GetLastExport(projectID int64) (*Export, error) {
-	var e Export
-	var ec, le, fa sql.NullString
-	err := s.db.QueryRow("SELECT id,project_id,file,params,created_at,status,error_code,last_error,finished_at,retry_count,progress FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID).
-		Scan(&e.ID, &e.ProjectID, &e.File, &e.Params, &e.CreatedAt, &e.Status, &ec, &le, &fa, &e.RetryCount, &e.Progress)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	e.ErrorCode = ec.String
-	e.LastError = le.String
-	e.FinishedAt = fa.String
-	return &e, nil
+	return scanExport(s.db.QueryRow("SELECT "+exportSelectFields+" FROM exports WHERE project_id=? ORDER BY id DESC LIMIT 1", projectID))
 }
 
 func (s *Store) DeleteExport(id int64) error {
@@ -1784,8 +2335,8 @@ func (s *Store) CanUndoRedo(projectID int64) (canUndo, canRedo bool) {
 	return
 }
 
-func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
-	cs, err := s.ListClips(projectID)
+func snapshotClips(q historyQueryer, projectID int64) ([]ClipInput, error) {
+	cs, err := listClips(q, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1796,29 +2347,26 @@ func (s *Store) snapshotClips(projectID int64) ([]ClipInput, error) {
 			FitMode: c.FitMode, FlipH: c.FlipH, FlipV: c.FlipV, GroupID: c.GroupID, FrameFPS: c.FrameFPS,
 			Speed: c.Speed, Volume: c.Volume, Muted: c.Muted,
 			Brightness: c.Brightness, Contrast: c.Contrast, Saturation: c.Saturation, Temperature: c.Temperature, Tint: c.Tint,
-			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse}
+			FadeInSec: c.FadeInSec, FadeOutSec: c.FadeOutSec, Reverse: c.Reverse, FreezeDurationSec: c.FreezeDurationSec}
 	}
 	return out, nil
 }
 
 func (s *Store) PushHistory(projectID int64) error {
-	snap, err := s.snapshotProject(projectID)
-	if err != nil {
-		return fmt.Errorf("snapshot: %w", err)
-	}
-	b, err := json.Marshal(snap)
-	if err != nil {
-		return fmt.Errorf("marshal snap: %w", err)
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.WithLock(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := s.pushCurrentHistory(tx, projectID); err != nil {
+			return err
+		}
+		if err := advanceHistoryVersion(tx, projectID, false); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 // PushHistoryTx 把已序列化的快照写入 snaps 表，使用外部 tx，不自行提交 (H-2)。
@@ -1844,109 +2392,100 @@ func (s *Store) PushHistoryTx(tx *sql.Tx, projectID int64, snapJSON []byte) erro
 	return nil
 }
 
-// PushHistoryAndReplaceTx 原子地推送历史快照并替换片段列表 (H-2)。
-// 快照读取在事务外完成，写入 snaps 与替换 clips 在同一事务内执行，
-// 任意一步失败则整体回滚，避免出现"快照已写入但片段未替换"或反之的不一致状态。
+// ClipEditTail 把结构编辑产生的关键帧变化留在同一事务内。
+type ClipEditTail func(*sql.Tx, []Clip) error
+
 func (s *Store) PushHistoryAndReplaceTx(projectID int64, clips []ClipInput) error {
-	snap, err := s.snapshotProject(projectID)
-	if err != nil {
-		return fmt.Errorf("snapshot: %w", err)
-	}
-	b, err := json.Marshal(snap)
-	if err != nil {
-		return fmt.Errorf("marshal snap: %w", err)
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
-		return err
-	}
-	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := s.EditClips(context.Background(), projectID, clips)
+	return err
 }
 
-// PushHistoryReplaceAndSetAIPlanTx 原子地：推送 undo 快照 + 替换 clips + 更新 AI 计划状态 (v5.6 P1-BE-2)。
-// 避免 clips 已写入但 plan 仍 pending 时客户端重试导致重复编辑。
-func (s *Store) PushHistoryReplaceAndSetAIPlanTx(projectID int64, clips []ClipInput, planID int64, status string) error {
-	snap, err := s.snapshotProject(projectID)
-	if err != nil {
-		return fmt.Errorf("snapshot: %w", err)
-	}
-	b, err := json.Marshal(snap)
-	if err != nil {
-		return fmt.Errorf("marshal snap: %w", err)
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback()
-	if err := s.PushHistoryTx(tx, projectID, b); err != nil {
-		return err
-	}
-	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("UPDATE ai_plans SET status=? WHERE id=?", status, planID); err != nil {
-		return fmt.Errorf("update ai_plan status: %w", err)
-	}
-	return tx.Commit()
+// EditClips 在调用方持有写锁时写入历史、片段和关键帧。
+func (s *Store) EditClips(ctx context.Context, projectID int64, clips []ClipInput, tails ...ClipEditTail) ([]Clip, error) {
+	return s.editClips(ctx, projectID, clips, splitKeyframes{}, tails...)
 }
 
-// Undo 事务化：读当前快照→插入 redo→删除 undo→restoreProject 全部在同一事务内 (T2)。
-// 任意一步出错则 tx.Rollback()，保证 undo 栈与项目数据一致。
-// 用 seq 精确删除快照，避免 json 匹配误删多条相同 JSON 的快照 (P1-后端4)。
+// EditClipsWithSplits persists the resulting clips and their keyframe ownership
+// using the same history transaction and the original snapshot.
+func (s *Store) EditClipsWithSplits(ctx context.Context, projectID int64, clips []ClipInput, refs []int64, cuts []ClipKeyframeSplit, tails ...ClipEditTail) ([]Clip, error) {
+	return s.editClips(ctx, projectID, clips, splitKeyframes{refs: refs, cuts: cuts}, tails...)
+}
+
+func (s *Store) editClips(ctx context.Context, projectID int64, clips []ClipInput, splits splitKeyframes, tails ...ClipEditTail) ([]Clip, error) {
+	ctx, cancel := context.WithTimeout(ctx, historySQLBudget)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	snapshot, err := snapshotProject(tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if len(tails) == 0 && len(splits.cuts) == 0 && slices.Equal(snapshot.Clips, clips) {
+		current, err := listClips(tx, projectID)
+		if err != nil {
+			return nil, err
+		}
+		return current, tx.Commit()
+	}
+	if err := s.pushHistorySnapshot(tx, projectID, snapshot); err != nil {
+		return nil, err
+	}
+	if err := s.ReplaceClipsTx(tx, projectID, clips); err != nil {
+		return nil, err
+	}
+	after, err := listClips(tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if len(tails) > 0 || len(splits.cuts) > 0 {
+		s.invokeLifecycleTestHook("editClipsBeforeTail")
+	}
+	if len(splits.cuts) > 0 {
+		if err := splits.apply(tx, snapshot.Keyframes, after); err != nil {
+			return nil, err
+		}
+	}
+	for _, tail := range tails {
+		if err := tail(tx, after); err != nil {
+			return nil, err
+		}
+	}
+	return after, tx.Commit()
+}
+
+func (s *Store) pushCurrentHistory(tx *sql.Tx, projectID int64) error {
+	snapshot, err := snapshotProject(tx, projectID)
+	if err != nil {
+		return err
+	}
+	return s.pushHistorySnapshot(tx, projectID, snapshot)
+}
+
+func (s *Store) pushHistorySnapshot(tx *sql.Tx, projectID int64, snapshot SnapshotData) error {
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	return s.PushHistoryTx(tx, projectID, raw)
+}
+
+// ApplyPendingAIPlanInTx is called after its edits and before their commit.
+func ApplyPendingAIPlanInTx(tx *sql.Tx, projectID, planID int64) error {
+	changed, err := rowChanged(tx.Exec("UPDATE ai_plans SET status='applied' WHERE id=? AND project_id=? AND status='pending'", planID, projectID))
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return fmt.Errorf("AI plan is no longer pending")
+	}
+	return nil
+}
+
 func (s *Store) Undo(projectID int64) error {
-	var jsonStr string
-	var undoSeq int
-	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='undo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &undoSeq)
-	if err == sql.ErrNoRows {
-		return ErrNothingToUndo
-	}
-	if err != nil {
-		return err
-	}
-	snap, err := unmarshalSnapshot(jsonStr)
-	if err != nil {
-		return fmt.Errorf("unmarshal undo snap: %w", err)
-	}
-	// 快照 undo 前的当前状态用于 redo（在开事务前读取，语义为"undo 前状态"）
-	current, err := s.snapshotProject(projectID)
-	if err != nil {
-		return fmt.Errorf("snapshot current: %w", err)
-	}
-	cb, err := json.Marshal(current)
-	if err != nil {
-		return fmt.Errorf("marshal redo snap: %w", err)
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var maxSeq int
-	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='redo'", projectID).Scan(&maxSeq); err != nil {
-		return fmt.Errorf("query redo maxSeq: %w", err)
-	}
-	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'redo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
-		return fmt.Errorf("insert redo snap: %w", err)
-	}
-	// P1-4 v3.7: 裁剪 redo 栈深度，连续 undo 超过 maxHistoryStack 次时丢弃最旧记录
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND seq <= ?", projectID, maxSeq-maxHistoryStack+1); err != nil {
-		return fmt.Errorf("trim redo stack: %w", err)
-	}
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq=?", projectID, undoSeq); err != nil {
-		return fmt.Errorf("delete undo snap: %w", err)
-	}
-	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {
-		return fmt.Errorf("restore: %w", err)
-	}
-	return tx.Commit()
+	return s.runLocalHistory(projectID, "undo")
 }
 
 // ---- 标记点 (L-16) ----
@@ -1963,7 +2502,11 @@ type Marker struct {
 
 // ListMarkers 返回项目下所有标记点，按位置升序。
 func (s *Store) ListMarkers(projectID int64) ([]Marker, error) {
-	rows, err := s.db.Query("SELECT id,project_id,position_sec,label,color,created_at FROM markers WHERE project_id=? ORDER BY position_sec", projectID)
+	return listMarkers(s.db, projectID)
+}
+
+func listMarkers(q historyQueryer, projectID int64) ([]Marker, error) {
+	rows, err := q.Query("SELECT id,project_id,position_sec,label,color,created_at FROM markers WHERE project_id=? ORDER BY position_sec", projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -1981,29 +2524,85 @@ func (s *Store) ListMarkers(projectID int64) ([]Marker, error) {
 
 // AddMarker 在项目中添加一个标记点。
 func (s *Store) AddMarker(projectID int64, pos float64, label, color string) (*Marker, error) {
+	var marker *Marker
+	err := s.WithLock(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		marker, err = AddMarkerInTx(tx, projectID, pos, label, color)
+		if err != nil {
+			return err
+		}
+		if err := advanceHistoryVersion(tx, projectID, false); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	return marker, err
+}
+
+func AddMarkerInTx(tx *sql.Tx, projectID int64, pos float64, label, color string) (*Marker, error) {
 	if color == "" {
 		color = "#ff9500"
 	}
-	r, err := s.db.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
+	r, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
 		projectID, pos, label, color)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := r.LastInsertId()
+	id, err := r.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
 	return &Marker{ID: id, ProjectID: projectID, PositionSec: pos, Label: label, Color: color}, nil
 }
 
-// DeleteMarker 删除指定标记点（需校验 projectID 防止越权删除其他项目的标记）。
+func DeleteMarkerInTx(tx *sql.Tx, id, projectID int64) (bool, error) {
+	return rowChanged(tx.Exec("DELETE FROM markers WHERE id=? AND project_id=?", id, projectID))
+}
+
+// DeleteMarker 删除指定项目的标记点。
 func (s *Store) DeleteMarker(id, projectID int64) error {
-	_, err := s.db.Exec("DELETE FROM markers WHERE id=? AND project_id=?", id, projectID)
-	return err
+	return s.WithLock(func() error {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		changed, err := DeleteMarkerInTx(tx, id, projectID)
+		if err != nil || !changed {
+			return err
+		}
+		if err := advanceHistoryVersion(tx, projectID, false); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
+
+func rowChanged(result sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
 }
 
 // ---- 关键帧动画 (L-20) ----
 
 // ListKeyframes 返回指定片段的所有关键帧，按 time_sec 升序。
 func (s *Store) ListKeyframes(clipID int64) ([]Keyframe, error) {
-	rows, err := s.db.Query("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE clip_id=? ORDER BY time_sec", clipID)
+	return listKeyframes(s.db, clipID)
+}
+
+func ListKeyframesInTx(tx *sql.Tx, clipID int64) ([]Keyframe, error) {
+	return listKeyframes(tx, clipID)
+}
+
+func listKeyframes(q historyQueryer, clipID int64) ([]Keyframe, error) {
+	rows, err := q.Query("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE clip_id=? ORDER BY time_sec", clipID)
 	if err != nil {
 		return nil, err
 	}
@@ -2021,7 +2620,11 @@ func (s *Store) ListKeyframes(clipID int64) ([]Keyframe, error) {
 
 // ListKeyframesByProject 返回项目下所有片段的关键帧（JOIN clips 过滤 project_id）。
 func (s *Store) ListKeyframesByProject(projectID int64) ([]Keyframe, error) {
-	rows, err := s.db.Query(`SELECT k.id,k.clip_id,k.property,k.time_sec,k.value,k.easing,k.created_at
+	return listProjectKeyframes(s.db, projectID)
+}
+
+func listProjectKeyframes(q historyQueryer, projectID int64) ([]Keyframe, error) {
+	rows, err := q.Query(`SELECT k.id,k.clip_id,k.property,k.time_sec,k.value,k.easing,k.created_at
 		FROM keyframes k JOIN clips c ON k.clip_id = c.id
 		WHERE c.project_id=? ORDER BY k.clip_id, k.time_sec`, projectID)
 	if err != nil {
@@ -2041,22 +2644,38 @@ func (s *Store) ListKeyframesByProject(projectID int64) ([]Keyframe, error) {
 
 // AddKeyframe 为片段添加一个关键帧。easing 为空时默认 linear。
 func (s *Store) AddKeyframe(clipID int64, property string, timeSec, value float64, easing string) (*Keyframe, error) {
+	var frame *Keyframe
+	err := s.withClipKeyframeWrite(clipID, func(tx *sql.Tx) (bool, error) {
+		var err error
+		frame, err = AddKeyframeInTx(tx, clipID, property, timeSec, value, easing)
+		return err == nil, err
+	})
+	return frame, err
+}
+
+func AddKeyframeInTx(tx *sql.Tx, clipID int64, property string, timeSec, value float64, easing string) (*Keyframe, error) {
 	if easing == "" {
 		easing = "linear"
 	}
-	r, err := s.db.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
+	r, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
 		clipID, property, timeSec, value, easing)
 	if err != nil {
 		return nil, err
 	}
-	id, _ := r.LastInsertId()
+	id, err := r.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
 	return &Keyframe{ID: id, ClipID: clipID, Property: property, TimeSec: timeSec, Value: value, Easing: easing}, nil
 }
 
-// GetKeyframe 根据 ID 获取单个关键帧 (B11)。
 func (s *Store) GetKeyframe(id int64) (*Keyframe, error) {
+	return getKeyframe(s.db, id)
+}
+
+func getKeyframe(q historyQueryer, id int64) (*Keyframe, error) {
 	var kf Keyframe
-	err := s.db.QueryRow("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE id=?", id).
+	err := q.QueryRow("SELECT id,clip_id,property,time_sec,value,easing,created_at FROM keyframes WHERE id=?", id).
 		Scan(&kf.ID, &kf.ClipID, &kf.Property, &kf.TimeSec, &kf.Value, &kf.Easing, &kf.CreatedAt)
 	if err != nil {
 		return nil, err
@@ -2064,26 +2683,41 @@ func (s *Store) GetKeyframe(id int64) (*Keyframe, error) {
 	return &kf, nil
 }
 
-// UpdateKeyframe 更新关键帧的 value 和 easing（均可选，空 easing 保持不变）。
+// UpdateKeyframeInTx 校验调用方已确认归属的关键帧，仅写入真实变化。
+func UpdateKeyframeInTx(tx *sql.Tx, id int64, value float64, easing string) (bool, error) {
+	return rowChanged(tx.Exec(`UPDATE keyframes SET value=?,easing=COALESCE(NULLIF(?,''),easing)
+		WHERE id=? AND (value<>? OR (?<>'' AND easing<>?))`, value, easing, id, value, easing, easing))
+}
+
+// RetimeKeyframeInTx changes only the timeline position within the same edit transaction.
+func RetimeKeyframeInTx(tx *sql.Tx, id int64, timeSec float64) (bool, error) {
+	return rowChanged(tx.Exec("UPDATE keyframes SET time_sec=? WHERE id=? AND time_sec<>?", timeSec, id, timeSec))
+}
+
+func DeleteKeyframeInTx(tx *sql.Tx, id int64) (bool, error) {
+	return rowChanged(tx.Exec("DELETE FROM keyframes WHERE id=?", id))
+}
+
 func (s *Store) UpdateKeyframe(id int64, value float64, easing string) error {
-	if easing == "" {
-		_, err := s.db.Exec("UPDATE keyframes SET value=? WHERE id=?", value, id)
-		return err
-	}
-	_, err := s.db.Exec("UPDATE keyframes SET value=?,easing=? WHERE id=?", value, easing, id)
-	return err
+	return s.withKeyframeWrite(id, func(tx *sql.Tx) (bool, error) {
+		return UpdateKeyframeInTx(tx, id, value, easing)
+	})
 }
 
-// DeleteKeyframe 删除指定关键帧。
 func (s *Store) DeleteKeyframe(id int64) error {
-	_, err := s.db.Exec("DELETE FROM keyframes WHERE id=?", id)
-	return err
+	return s.withKeyframeWrite(id, func(tx *sql.Tx) (bool, error) {
+		return DeleteKeyframeInTx(tx, id)
+	})
 }
 
-// DeleteKeyframesByClip 删除指定片段的所有关键帧（片段删除时级联调用）。
+func (s *Store) withKeyframeWrite(id int64, write func(*sql.Tx) (bool, error)) error {
+	return s.withKeyframeProjectWrite("SELECT c.project_id FROM clips c JOIN keyframes k ON k.clip_id=c.id WHERE k.id=?", id, write)
+}
+
 func (s *Store) DeleteKeyframesByClip(clipID int64) error {
-	_, err := s.db.Exec("DELETE FROM keyframes WHERE clip_id=?", clipID)
-	return err
+	return s.withClipKeyframeWrite(clipID, func(tx *sql.Tx) (bool, error) {
+		return rowChanged(tx.Exec("DELETE FROM keyframes WHERE clip_id=?", clipID))
+	})
 }
 
 // ClipBelongsToProject 检查片段是否属于指定项目 (H-3 防越权)。
@@ -2108,60 +2742,57 @@ func (s *Store) KeyframeBelongsToProject(kfID, projectID int64) (bool, error) {
 
 // CopyKeyframes 复制源片段的所有关键帧到目标片段 (M-2 split/duplicate 转移)。
 func (s *Store) CopyKeyframes(srcClipID, dstClipID int64) error {
-	kfs, err := s.ListKeyframes(srcClipID)
-	if err != nil {
-		return err
-	}
-	// 用事务包裹整个循环，中途失败可回滚 (B6)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, kf := range kfs {
-		if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
-			dstClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return s.withClipKeyframeWrite(dstClipID, func(tx *sql.Tx) (bool, error) {
+		n, err := CopyKeyframesInTx(tx, srcClipID, dstClipID)
+		return n > 0, err
+	})
 }
 
-// TransferKeyframesTx 事务化转移关键帧：将 fromClipID 中满足 shouldTransfer 的关键帧
-// 复制到 toClipID（经 timeShift 调整时间）并从 fromClipID 删除 (P1-后端3)。
-// 若 toClipID==0，仅删除满足条件的关键帧（freeze 无 right 片段场景）。
-// 整个操作在一个事务内完成，中途失败自动回滚，不会出现部分转移。
+func CopyKeyframesInTx(tx *sql.Tx, srcClipID, dstClipID int64) (int64, error) {
+	result, err := tx.Exec(`INSERT INTO keyframes(clip_id,property,time_sec,value,easing)
+		SELECT ?,property,time_sec,value,easing FROM keyframes WHERE clip_id=?`, dstClipID, srcClipID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// TransferKeyframesTx 作为独立 Store 写入口。结构编辑通过 TransferKeyframesInTx 共享已有事务。
 func (s *Store) TransferKeyframesTx(fromClipID, toClipID int64, shouldTransfer func(Keyframe) bool, timeShift func(Keyframe) float64) error {
-	kfs, err := s.ListKeyframes(fromClipID)
+	return s.withClipKeyframeWrite(fromClipID, func(tx *sql.Tx) (bool, error) {
+		return TransferKeyframesInTx(tx, fromClipID, toClipID, shouldTransfer, timeShift)
+	})
+}
+
+func TransferKeyframesInTx(tx *sql.Tx, fromClipID, toClipID int64, shouldTransfer func(Keyframe) bool, timeShift func(Keyframe) float64) (bool, error) {
+	kfs, err := listKeyframes(tx, fromClipID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	changed := false
 	for _, kf := range kfs {
 		if !shouldTransfer(kf) {
 			continue
 		}
+		changed = true
 		if toClipID != 0 {
-			newTime := timeShift(kf)
-			if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
-				toClipID, kf.Property, newTime, kf.Value, kf.Easing); err != nil {
-				return err
+			if _, err := tx.Exec("UPDATE keyframes SET clip_id=?,time_sec=? WHERE id=?", toClipID, timeShift(kf), kf.ID); err != nil {
+				return false, err
 			}
-		}
-		if _, err := tx.Exec("DELETE FROM keyframes WHERE id=?", kf.ID); err != nil {
-			return err
+		} else if _, err := tx.Exec("DELETE FROM keyframes WHERE id=?", kf.ID); err != nil {
+			return false, err
 		}
 	}
-	return tx.Commit()
+	return changed, nil
 }
 
 // SnapshotData 是 undo/redo 快照的完整数据（含关键帧和标记点）(H-2, 切片40)。
 type SnapshotData struct {
-	Clips []ClipInput `json:"clips"`
+	// 旧快照的字段缺失时保留当前项目属性。
+	ProjectName *string     `json:"project_name,omitempty"`
+	ProjectFPS  int         `json:"project_fps,omitempty"`
+	AspectRatio *string     `json:"aspect_ratio,omitempty"`
+	Clips       []ClipInput `json:"clips"`
 	// P1-1 v3.5: 移除 omitempty，空切片序列化为 [] 而非省略字段，
 	// 反序列化后为空切片（非 nil），区分旧格式快照（裸 []ClipInput，无 keyframes 字段，反序列化后 Keyframes == nil）。
 	// restoreProjectTx 据此判断：nil=旧格式快照保留现有 keyframes，空切片=新格式快照清空 keyframes。
@@ -2176,11 +2807,15 @@ type SnapshotData struct {
 // MUST NOT be called within a tx — 会与 MaxOpenConns=1 的活动事务抢占唯一连接导致死锁。
 // 调用方如需在事务内使用快照，应在事务外先调用本函数读取快照，再开启事务执行写操作。
 func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
-	clips, err := s.snapshotClips(projectID)
+	return snapshotProject(s.db, projectID)
+}
+
+func snapshotProject(q historyQueryer, projectID int64) (SnapshotData, error) {
+	clips, err := snapshotClips(q, projectID)
 	if err != nil {
 		return SnapshotData{}, err
 	}
-	kfs, err := s.ListKeyframesByProject(projectID)
+	kfs, err := listProjectKeyframes(q, projectID)
 	if err != nil {
 		return SnapshotData{}, err
 	}
@@ -2190,7 +2825,7 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	if kfs == nil {
 		kfs = []Keyframe{}
 	}
-	markers, err := s.ListMarkers(projectID)
+	markers, err := listMarkers(q, projectID)
 	if err != nil {
 		return SnapshotData{}, err
 	}
@@ -2200,12 +2835,27 @@ func (s *Store) snapshotProject(projectID int64) (SnapshotData, error) {
 	if markers == nil {
 		markers = []Marker{}
 	}
-	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers}, nil
+	var name, aspect string
+	var fps int
+	if err := q.QueryRow("SELECT name,aspect_ratio,project_fps FROM projects WHERE id=?", projectID).Scan(&name, &aspect, &fps); err != nil {
+		return SnapshotData{}, err
+	}
+	return SnapshotData{Clips: clips, Keyframes: kfs, Markers: markers, ProjectName: &name, AspectRatio: &aspect, ProjectFPS: fps}, nil
 }
 
 // restoreProjectTx 恢复项目的完整状态（片段+关键帧），使用外部传入的 tx (T2)。
 // 所有 DELETE/INSERT 均检查 error，保证事务内失败时整体回滚。
 func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData) error {
+	if data.ProjectName != nil || data.AspectRatio != nil {
+		if _, err := updateProjectMetadata(tx, projectID, data.ProjectName, data.AspectRatio); err != nil {
+			return err
+		}
+	}
+	if data.ProjectFPS != 0 {
+		if _, err := tx.Exec("UPDATE projects SET project_fps=? WHERE id=? AND project_fps<>?", data.ProjectFPS, projectID, data.ProjectFPS); err != nil {
+			return err
+		}
+	}
 	if err := s.ReplaceClipsTx(tx, projectID, data.Clips); err != nil {
 		return err
 	}
@@ -2239,8 +2889,7 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 	}
 	for _, kf := range data.Keyframes {
 		if clipExists[kf.ClipID] {
-			if _, err := tx.Exec("INSERT INTO keyframes(clip_id,property,time_sec,value,easing) VALUES(?,?,?,?,?)",
-				kf.ClipID, kf.Property, kf.TimeSec, kf.Value, kf.Easing); err != nil {
+			if err := insertSnapshotKeyframe(tx, kf); err != nil {
 				return fmt.Errorf("insert keyframe: %w", err)
 			}
 		}
@@ -2266,8 +2915,8 @@ func (s *Store) restoreProjectTx(tx *sql.Tx, projectID int64, data SnapshotData)
 			if len(m.Color) > 32 {
 				return fmt.Errorf("marker color too long: %d", len(m.Color))
 			}
-			if _, err := tx.Exec("INSERT INTO markers(project_id,position_sec,label,color) VALUES(?,?,?,?)",
-				projectID, m.PositionSec, m.Label, m.Color); err != nil {
+			if _, err := tx.Exec("INSERT INTO markers(id,project_id,position_sec,label,color,created_at) VALUES(NULLIF(?,0),?,?,?,?,COALESCE(NULLIF(?,''),CURRENT_TIMESTAMP))",
+				m.ID, projectID, m.PositionSec, m.Label, m.Color, m.CreatedAt); err != nil {
 				return fmt.Errorf("insert marker: %w", err)
 			}
 		}
@@ -2293,6 +2942,15 @@ func (s *Store) restoreProject(projectID int64, data SnapshotData) error {
 func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 	var snap SnapshotData
 	if err := json.Unmarshal([]byte(jsonStr), &snap); err == nil && snap.Clips != nil {
+		var raw struct {
+			Clips json.RawMessage `json:"clips"`
+		}
+		if err := json.Unmarshal([]byte(jsonStr), &raw); err != nil {
+			return SnapshotData{}, fmt.Errorf("unmarshal snap clips: %w", err)
+		}
+		if err := defaultMissingSnapshotVolumes(raw.Clips, snap.Clips); err != nil {
+			return SnapshotData{}, err
+		}
 		return snap, nil
 	}
 	// 旧格式：裸 []ClipInput
@@ -2300,58 +2958,29 @@ func unmarshalSnapshot(jsonStr string) (SnapshotData, error) {
 	if err := json.Unmarshal([]byte(jsonStr), &inputs); err != nil {
 		return SnapshotData{}, fmt.Errorf("unmarshal snap: %w", err)
 	}
+	if err := defaultMissingSnapshotVolumes([]byte(jsonStr), inputs); err != nil {
+		return SnapshotData{}, err
+	}
 	return SnapshotData{Clips: inputs}, nil
 }
 
-// Redo 事务化：读当前快照→插入 undo→删除 redo→restoreProject 全部在同一事务内 (T2)。
-// 任意一步出错则 tx.Rollback()，保证 redo 栈与项目数据一致。
-// 用 seq 精确删除快照，避免 json 匹配误删多条相同 JSON 的快照 (P1-后端4)。
+func defaultMissingSnapshotVolumes(raw []byte, clips []ClipInput) error {
+	var fields []struct {
+		Volume *json.RawMessage `json:"volume"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("unmarshal snap volumes: %w", err)
+	}
+	for i := range clips {
+		if fields[i].Volume == nil {
+			clips[i].Volume = 1
+		}
+	}
+	return nil
+}
+
 func (s *Store) Redo(projectID int64) error {
-	var jsonStr string
-	var redoSeq int
-	err := s.db.QueryRow("SELECT json, seq FROM snaps WHERE project_id=? AND stack='redo' ORDER BY seq DESC LIMIT 1", projectID).Scan(&jsonStr, &redoSeq)
-	if err == sql.ErrNoRows {
-		return ErrNothingToRedo
-	}
-	if err != nil {
-		return err
-	}
-	snap, err := unmarshalSnapshot(jsonStr)
-	if err != nil {
-		return fmt.Errorf("unmarshal redo snap: %w", err)
-	}
-	// 快照 redo 前的当前状态用于 undo（在开事务前读取，语义为"redo 前状态"）
-	current, err := s.snapshotProject(projectID)
-	if err != nil {
-		return fmt.Errorf("snapshot current: %w", err)
-	}
-	cb, err := json.Marshal(current)
-	if err != nil {
-		return fmt.Errorf("marshal undo snap: %w", err)
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var maxSeq int
-	if err := tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM snaps WHERE project_id=? AND stack='undo'", projectID).Scan(&maxSeq); err != nil {
-		return fmt.Errorf("query undo maxSeq: %w", err)
-	}
-	if _, err := tx.Exec("INSERT INTO snaps(project_id,stack,seq,json) VALUES(?,'undo',?,?)", projectID, maxSeq+1, string(cb)); err != nil {
-		return fmt.Errorf("insert undo snap: %w", err)
-	}
-	// P1-4 v3.7: Redo 插入 undo 后裁剪深度，与 PushHistoryTx 公式一致：保留最近 maxHistoryStack 条
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='undo' AND seq <= ?", projectID, maxSeq-maxHistoryStack+1); err != nil {
-		return fmt.Errorf("trim undo stack: %w", err)
-	}
-	if _, err := tx.Exec("DELETE FROM snaps WHERE project_id=? AND stack='redo' AND seq=?", projectID, redoSeq); err != nil {
-		return fmt.Errorf("delete redo snap: %w", err)
-	}
-	if err := s.restoreProjectTx(tx, projectID, snap); err != nil {
-		return fmt.Errorf("restore: %w", err)
-	}
-	return tx.Commit()
+	return s.runLocalHistory(projectID, "redo")
 }
 
 // ---- 用户操作日志 (L-07) ----

@@ -13,6 +13,8 @@ import (
 	"math"
 	"net/http"
 	"time"
+
+	"videoeditor/internal/timeline"
 )
 
 // Client 抽象 LLM 客户端能力：生成剪辑计划与描述图片 (L-06)。
@@ -48,15 +50,53 @@ type PlanInput struct {
 
 // ClipMeta 是单个时间线片段的摘要，作为 GeneratePlan 输入，使模型能引用稳定 clip_id (F2 修复)。
 type ClipMeta struct {
-	ID          int64   `json:"id"`
-	DurationSec float64 `json:"duration_sec"` // 片段时长（秒）
+	ID                int64   `json:"id"`
+	DurationSec       float64 `json:"duration_sec"` // 时间线播放时长（秒，已按 speed 换算）
+	FrameLength       int     `json:"frame_length,omitempty"`
+	FrameFPS          int     `json:"frame_fps,omitempty"`
+	Speed             float64 `json:"speed,omitempty"`
+	FreezeDurationSec float64 `json:"-"`
+}
+
+// PlaybackDurationSec 返回片段当前的时间线播放时长。
+// FrameLength、FrameFPS 齐全时使用与 apply 相同的帧数和速度换算；旧调用方只提供 DurationSec 时保留兼容行为。
+func (c ClipMeta) PlaybackDurationSec() float64 {
+	if c.FreezeDurationSec > 0 {
+		return c.FreezeDurationSec
+	}
+	if c.FrameLength > 0 && c.FrameFPS > 0 {
+		return float64(c.FrameLength) / (float64(c.FrameFPS) * c.effectiveSpeed())
+	}
+	return c.DurationSec
+}
+
+// SplitOffset 将时间线秒数转换为源片段帧偏移，并拒绝无法落到有效帧内的边界。
+// 该换算必须与 applyAIPlanHandler 保持一致，避免生成校验通过后 apply 只能跳过。
+func (c ClipMeta) SplitOffset(atSec float64) (int, bool) {
+	if c.FrameLength <= 0 || c.FrameFPS <= 0 || !finiteFloat(atSec) {
+		return 0, false
+	}
+	if c.FreezeDurationSec > 0 {
+		offset := int(math.Round(atSec * float64(c.FrameFPS)))
+		_, _, valid := timeline.FreezeSplitDurations(c.FreezeDurationSec, c.FrameFPS, offset)
+		return offset, valid
+	}
+	offset := int(atSec * float64(c.FrameFPS) * c.effectiveSpeed())
+	return offset, offset > 0 && offset < c.FrameLength
+}
+
+func (c ClipMeta) effectiveSpeed() float64 {
+	if !finiteFloat(c.Speed) || c.Speed <= 0 {
+		return 1
+	}
+	return c.Speed
 }
 
 // PlanItem 是剪辑计划的单个操作项 (L-06)。
 type PlanItem struct {
-	Action    string             `json:"action"`               // split/delete/transform/speed
-	ClipID    int64              `json:"clip_id"`              // 稳定片段 ID，优先于 clip_index (F2 修复)
-	ClipIndex int                `json:"clip_index,omitempty"` // 仅旧版兼容，索引在编辑后会漂移
+	Action    string             `json:"action"`     // split/delete/transform/speed
+	ClipID    int64              `json:"clip_id"`    // 稳定片段 ID，优先于 clip_index (F2 修复)
+	ClipIndex int                `json:"clip_index"` // 仅旧版兼容，索引在编辑后会漂移
 	AtSec     float64            `json:"at_sec,omitempty"`
 	Fields    map[string]float64 `json:"fields,omitempty"`
 	Speed     float64            `json:"speed,omitempty"`
@@ -66,6 +106,93 @@ type PlanItem struct {
 type PlanOutput struct {
 	Version string     `json:"version"`
 	Items   []PlanItem `json:"items"`
+}
+
+// generatedPlanFields 按 encoding/json 的原有规则合并重复 fields 对象，同时保留最终 null。
+type generatedPlanFields struct {
+	values map[string]json.RawMessage
+	isNull bool
+}
+
+func (f *generatedPlanFields) UnmarshalJSON(raw []byte) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		f.values = nil
+		f.isNull = true
+		return nil
+	}
+	f.isNull = false
+	if f.values == nil {
+		f.values = make(map[string]json.RawMessage)
+	}
+	return json.Unmarshal(raw, &f.values)
+}
+
+type generatedPlanItemWire struct {
+	Action    string              `json:"action"`
+	ClipID    json.RawMessage     `json:"clip_id"`
+	ClipIndex json.RawMessage     `json:"clip_index"`
+	AtSec     json.RawMessage     `json:"at_sec"`
+	Fields    generatedPlanFields `json:"fields"`
+	Speed     json.RawMessage     `json:"speed"`
+}
+
+func decodeGeneratedNumber(raw json.RawMessage, target any) (bool, error) {
+	if len(raw) == 0 {
+		return false, nil
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return true, errors.New("数值字段不能为 null")
+	}
+	return true, json.Unmarshal(raw, target)
+}
+
+// decodeGeneratedPlan 从已检查的 wire 直接构造计划；仅用于新生成，不改变历史计划解析。
+func decodeGeneratedPlan(raw []byte) (PlanOutput, error) {
+	var wire struct {
+		Version string                  `json:"version"`
+		Items   []generatedPlanItemWire `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return PlanOutput{}, err
+	}
+	out := PlanOutput{Version: wire.Version}
+	if wire.Items != nil {
+		out.Items = make([]PlanItem, len(wire.Items))
+	}
+	for i, item := range wire.Items {
+		decoded := PlanItem{Action: item.Action}
+		if _, err := decodeGeneratedNumber(item.ClipID, &decoded.ClipID); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 clip_id 无效: %w", i, err)
+		}
+		indexPresent, err := decodeGeneratedNumber(item.ClipIndex, &decoded.ClipIndex)
+		if err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 clip_index 无效: %w", i, err)
+		}
+		if decoded.ClipID <= 0 && !indexPresent {
+			return PlanOutput{}, fmt.Errorf("第 %d 项缺少目标片段", i)
+		}
+		if _, err := decodeGeneratedNumber(item.AtSec, &decoded.AtSec); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 at_sec 无效: %w", i, err)
+		}
+		if _, err := decodeGeneratedNumber(item.Speed, &decoded.Speed); err != nil {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 speed 无效: %w", i, err)
+		}
+		if item.Fields.isNull {
+			return PlanOutput{}, fmt.Errorf("第 %d 项 fields 不能为 null", i)
+		}
+		if item.Fields.values != nil {
+			decoded.Fields = make(map[string]float64, len(item.Fields.values))
+			for name, value := range item.Fields.values {
+				var number float64
+				if _, err := decodeGeneratedNumber(value, &number); err != nil {
+					return PlanOutput{}, fmt.Errorf("第 %d 项字段 %s 无效: %w", i, name, err)
+				}
+				decoded.Fields[name] = number
+			}
+		}
+		out.Items[i] = decoded
+	}
+	return out, nil
 }
 
 type planProviderError struct {
@@ -287,8 +414,8 @@ func (c *CloudClient) generatePlanOnce(ctx context.Context, in PlanInput) (PlanO
 	if len(cr.Choices) == 0 {
 		return PlanOutput{}, newInvalidPlanProviderResponseError("Cloud")
 	}
-	var out PlanOutput
-	if err := json.Unmarshal([]byte(cr.Choices[0].Message.Content), &out); err != nil {
+	out, err := decodeGeneratedPlan([]byte(cr.Choices[0].Message.Content))
+	if err != nil {
 		return PlanOutput{}, newPlanProviderError("Cloud", "响应无效", false, err)
 	}
 	return out, nil
@@ -453,10 +580,10 @@ func (c *OllamaClient) generatePlanOnce(ctx context.Context, in PlanInput) (Plan
 		return out, err
 	}
 	fallback, fallbackErr := c.generatePlanWithPrompt(ctx, in, "json", ollamaPlanFallbackPrompt(in))
-	if fallbackErr == nil && len(fallback.Items) > 0 {
-		return fallback, nil
+	if fallbackErr != nil {
+		return PlanOutput{}, fallbackErr
 	}
-	return out, nil
+	return fallback, nil
 }
 
 // generatePlanWithFormat 使用指定的 Ollama 输出格式生成并校验计划。
@@ -507,8 +634,8 @@ func (c *OllamaClient) generatePlanWithPrompt(ctx context.Context, in PlanInput,
 	if or.Response == "" {
 		return PlanOutput{}, newInvalidPlanProviderResponseError("Ollama")
 	}
-	var out PlanOutput
-	if err := json.Unmarshal([]byte(or.Response), &out); err != nil {
+	out, err := decodeGeneratedPlan([]byte(or.Response))
+	if err != nil {
 		return PlanOutput{}, newPlanProviderError("Ollama", "响应无效", false, err)
 	}
 	if err := ValidatePlanOutput(in, out); err != nil {
@@ -548,18 +675,10 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 	if len(out.Items) > 100 {
 		return fmt.Errorf("too many plan items (max 100)")
 	}
-	clips := make(map[int64]float64, len(in.Clips))
-	for _, clip := range in.Clips {
-		if clip.ID > 0 {
-			clips[clip.ID] = clip.DurationSec
-		}
-	}
+	clips := append([]ClipMeta(nil), in.Clips...)
+	allowGeneratedClipIndex := false
 	for i, item := range out.Items {
-		duration, ok := clips[item.ClipID]
-		if item.ClipID == 0 && item.ClipIndex >= 0 && item.ClipIndex < len(in.Clips) {
-			legacy := in.Clips[item.ClipIndex]
-			duration, ok = legacy.DurationSec, legacy.ID > 0
-		}
+		clipIndex, ok := resolvePlanClipIndex(clips, item.ClipID, item.ClipIndex, allowGeneratedClipIndex)
 		if !ok {
 			return fmt.Errorf("item %d clip_id is not in input", i)
 		}
@@ -571,19 +690,81 @@ func ValidatePlanOutput(in PlanInput, out PlanOutput) error {
 		if !finiteFloat(item.AtSec) || item.AtSec < 0 {
 			return fmt.Errorf("item %d at_sec is invalid", i)
 		}
-		if item.Action == "split" && (item.AtSec <= 0 || item.AtSec >= duration) {
-			return fmt.Errorf("item %d split at_sec is out of range", i)
-		}
-		if item.Action == "speed" && (!finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4) {
-			return fmt.Errorf("item %d speed is out of range", i)
+		switch item.Action {
+		case "split":
+			clip := clips[clipIndex]
+			if item.AtSec <= 0 || item.AtSec >= clip.PlaybackDurationSec() {
+				return fmt.Errorf("item %d split at_sec is out of range", i)
+			}
+			if clip.FrameLength > 0 && clip.FrameFPS > 0 {
+				if _, splitOK := clip.SplitOffset(item.AtSec); !splitOK {
+					return fmt.Errorf("item %d split at_sec is out of range", i)
+				}
+			}
+			right := clip
+			if clip.FreezeDurationSec > 0 {
+				offset, valid := clip.SplitOffset(item.AtSec)
+				if !valid {
+					return fmt.Errorf("item %d split at_sec is out of range", i)
+				}
+				clip.FreezeDurationSec, right.FreezeDurationSec, _ = timeline.FreezeSplitDurations(clip.FreezeDurationSec, clip.FrameFPS, offset)
+				clip.DurationSec, right.DurationSec = clip.FreezeDurationSec, right.FreezeDurationSec
+			} else if clip.FrameLength > 0 && clip.FrameFPS > 0 {
+				offset, _ := clip.SplitOffset(item.AtSec)
+				clip.FrameLength = offset
+				right.FrameLength -= offset
+				clip.DurationSec = clip.PlaybackDurationSec()
+				right.DurationSec = right.PlaybackDurationSec()
+			} else {
+				clip.DurationSec = item.AtSec
+				right.DurationSec -= item.AtSec
+			}
+			right.ID = 0
+			clips[clipIndex] = clip
+			clips = append(clips, ClipMeta{})
+			copy(clips[clipIndex+2:], clips[clipIndex+1:])
+			clips[clipIndex+1] = right
+			allowGeneratedClipIndex = true
+		case "delete":
+			clips = append(clips[:clipIndex], clips[clipIndex+1:]...)
+		case "transform":
+			if len(item.Fields) == 0 {
+				return fmt.Errorf("第 %d 项 transform 字段为空", i)
+			}
+		case "speed":
+			if !finiteFloat(item.Speed) || item.Speed < 0.25 || item.Speed > 4 {
+				return fmt.Errorf("item %d speed is out of range", i)
+			}
+			if clips[clipIndex].FrameLength <= 0 || clips[clipIndex].FrameFPS <= 0 {
+				clips[clipIndex].DurationSec *= clips[clipIndex].effectiveSpeed() / item.Speed
+			}
+			clips[clipIndex].Speed = item.Speed
 		}
 		for name, value := range item.Fields {
-			if !finiteFloat(value) {
+			if err := timeline.ValidateTransformField(name, value); err != nil {
 				return fmt.Errorf("item %d field %q is invalid", i, name)
 			}
 		}
 	}
 	return nil
+}
+
+func resolvePlanClipIndex(clips []ClipMeta, clipID int64, clipIndex int, allowGenerated bool) (int, bool) {
+	if clipID > 0 {
+		for i := range clips {
+			if clips[i].ID == clipID {
+				return i, true
+			}
+		}
+		return 0, false
+	}
+	if clipID != 0 || clipIndex < 0 || clipIndex >= len(clips) {
+		return 0, false
+	}
+	if clips[clipIndex].ID <= 0 && !allowGenerated {
+		return 0, false
+	}
+	return clipIndex, true
 }
 
 // finiteFloat 拒绝 NaN/Inf，避免非法数值进入计划 JSON 或时间线应用。

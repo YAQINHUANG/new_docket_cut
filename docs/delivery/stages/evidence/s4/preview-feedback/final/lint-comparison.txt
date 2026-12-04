@@ -1,0 +1,16 @@
+baseline errors/warnings 7 2
+  | 1 | scripts/s4-frame-trial/adapter.tsx | react-refresh/only-export-components | 2 | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+  | 2 | src/EditorPage.test.tsx | prefer-const | 2 | 'selectedId' is never reassigned. Use 'const' instead.
+  | 1 | src/EditorPage.tsx | react-hooks/exhaustive-deps | 1 | React Hook useCallback has a missing dependency: 'currentClip'. Either include it or remove the dependency array.
+  | 3 | src/EditorPage.tsx | react-hooks/set-state-in-effect | 2 | Error: Calling setState synchronously within an effect can trigger cascading renders
+  | 1 | src/ExportedList.tsx | react-hooks/set-state-in-effect | 2 | Error: Calling setState synchronously within an effect can trigger cascading renders
+  | 1 | src/PreviewPlayer.tsx | react-hooks/exhaustive-deps | 1 | The ref value 'seekGenerationRef.current' will likely have changed by the time this effect cleanup function runs. If this ref points to a node rendered by React, copy 'seekGenerationRef.current' to a variable inside the effect, and use that variable in the cleanup function.
+delivered errors/warnings 7 2
+  | 1 | scripts/s4-frame-trial/adapter.tsx | react-refresh/only-export-components | 2 | Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+  | 2 | src/EditorPage.test.tsx | prefer-const | 2 | 'selectedId' is never reassigned. Use 'const' instead.
+  | 1 | src/EditorPage.tsx | react-hooks/exhaustive-deps | 1 | React Hook useCallback has a missing dependency: 'currentClip'. Either include it or remove the dependency array.
+  | 3 | src/EditorPage.tsx | react-hooks/set-state-in-effect | 2 | Error: Calling setState synchronously within an effect can trigger cascading renders
+  | 1 | src/ExportedList.tsx | react-hooks/set-state-in-effect | 2 | Error: Calling setState synchronously within an effect can trigger cascading renders
+  | 1 | src/PreviewPlayer.tsx | react-hooks/exhaustive-deps | 1 | The ref value 'seekGenerationRef.current' will likely have changed by the time this effect cleanup function runs. If this ref points to a node rendered by React, copy 'seekGenerationRef.current' to a variable inside the effect, and use that variable in the cleanup function.
+added []
+removed []

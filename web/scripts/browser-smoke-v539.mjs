@@ -16,7 +16,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const CHROMIUM_PATH = process.env.V539_CHROMIUM_PATH
-  ?? "D:\\Users\\huang\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
+  ?? "D:\\Users\\{user}\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
 const externalAppUrl = process.env.V539_APP_URL;
 const managedServer = process.env.V539_MANAGED_SERVER !== "0" && !externalAppUrl;
 let appUrl = externalAppUrl ?? "";

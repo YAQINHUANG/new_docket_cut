@@ -26,7 +26,7 @@
 
 ### 2.1 SEC-21-1 panic 路径截断 ✅ 验证通过
 
-- **位置**：[internal/api/api.go:5984-5987](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5984-L5987)
+- **位置**：[internal/api/api.go:5984-5987]({repo}/internal/api/api.go#L5984-L5987)
 - **验证**：panic 路径在写入 `last_error` 前执行 500 字符截断：
 
   ```go
@@ -42,7 +42,7 @@
 
 ### 2.2 SEC-21-2 panic 路径 shutdownCtx 跳过写入 ✅ 验证通过
 
-- **位置**：[internal/api/api.go:5976-5981](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5976-L5981)
+- **位置**：[internal/api/api.go:5976-5981]({repo}/internal/api/api.go#L5976-L5981)
 - **验证**：panic 路径 `recover()` 内首先检查 `s.shutdownCtx.Err() != nil`，shutdown 进行中则跳过 `UpdateAIPlanResult` 并记录日志：
 
   ```go
@@ -58,28 +58,28 @@
 
 ### 2.3 SEC-21-3 cleanup 端点速率限制 ✅ V113 评估成立
 
-- **位置**：[internal/api/api.go:6071-6095](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6071-L6095)（cleanupAIPlansHandler）+ [internal/api/api.go:287](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L287)（路由注册 `authed.POST`）
+- **位置**：[internal/api/api.go:6071-6095]({repo}/internal/api/api.go#L6071-L6095)（cleanupAIPlansHandler）+ [internal/api/api.go:287]({repo}/internal/api/api.go#L287)（路由注册 `authed.POST`）
 - **V113 评估理由**：端点已 requireAuth + SetMaxOpenConns(1) 串行化
 - **独立验证**：
   1. 路由 `authed.POST("/storage/cleanup-ai-plans", s.cleanupAIPlansHandler)` 位于 `authed` 组，requireAuth 中间件已强制登录 ✅
-  2. [internal/store/store.go:198](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L198) `db.SetMaxOpenConns(1)` 确实串行化所有 DB 操作 ✅
+  2. [internal/store/store.go:198]({repo}/internal/store/store.go#L198) `db.SetMaxOpenConns(1)` 确实串行化所有 DB 操作 ✅
   3. `CleanupOldAIPlans` maxIterations=100 + LIMIT 100 = 最坏 10000 行删除可控 ✅
 - **残留风险**：MaxOpenConns(1) 串行化 DB 层，但不阻止 HTTP 层请求堆积（每个请求等待唯一连接）。DoS 风险仍低（需先通过登录鉴权），可接受现状。
 - **结论**：V113 评估理由成立。
 
 ### 2.4 SEC-21-4 plan 归属级联审计 ✅ V113 评估成立
 
-- **位置**：[internal/api/api.go:6103-6130](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6103-L6130)（getAIPlanLightweightStatusHandler）
+- **位置**：[internal/api/api.go:6103-6130]({repo}/internal/api/api.go#L6103-L6130)（getAIPlanLightweightStatusHandler）
 - **V113 评估理由**：FK CASCADE 已实现
 - **独立验证**：
-  1. [docs/superpowers/plans/README.md:216](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/plans/README.md#L216) 确认 `ai_plans(id,project_id,plan_json,status,created_at) 表（FK CASCADE+project_id 索引）` ✅
+  1. [docs/superpowers/plans/README.md:216]({repo}/docs/superpowers/plans/README.md#L216) 确认 `ai_plans(id,project_id,plan_json,status,created_at) 表（FK CASCADE+project_id 索引）` ✅
   2. handler 先 `projectBelongsToUser(pid)` 守卫，再 `plan.ProjectID != pid` 二次校验，跨用户读取返回 404 ✅
   3. SQLite 单线程写 + 事务隔离使 TOCTOU 风险极低 ✅
 - **结论**：V113 评估理由成立。
 
 ### 2.5 SEC-21-5 refreshSessionLock 日志 ✅ V113 评估成立
 
-- **位置**：[internal/api/api.go:2982-2991](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L2982-L2991)
+- **位置**：[internal/api/api.go:2982-2991]({repo}/internal/api/api.go#L2982-L2991)
 - **V113 评估理由**：Refresh 返回 void 设计为失败不阻塞
 - **独立验证**：
 
@@ -92,14 +92,14 @@
   }
   ```
 
-  - `SessionLocker.Refresh` 接口签名返回 void（[ai_plan_session_lock_test.go:32](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_session_lock_test.go#L32) fakeSessionLocker 实现确认）✅
+  - `SessionLocker.Refresh` 接口签名返回 void（[ai_plan_session_lock_test.go:32]({repo}/internal/api/ai_plan_session_lock_test.go#L32) fakeSessionLocker 实现确认）✅
   - 失败时无日志但下次轮询会重新尝试，不会导致锁泄漏 ✅
   - 设计为「最佳努力」续期，与 listClips/export 等长轮询场景惯例一致 ✅
 - **结论**：V113 评估理由成立。
 
 ### 2.6 SEC-21-6 aiPlanWg.Wait 超时 ✅ V113 评估成立
 
-- **位置**：[internal/api/api.go:530-546](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L530-L546)（WaitBackgroundTimeout）
+- **位置**：[internal/api/api.go:530-546]({repo}/internal/api/api.go#L530-L546)（WaitBackgroundTimeout）
 - **V113 评估理由**：已被 V112 WaitBackgroundTimeout(30s) 覆盖
 - **独立验证**：
 
@@ -123,7 +123,7 @@
 
 ### 2.7 SEC-21-7 DBExecForTest build tag ⚠️ V113 理由不成立，结论维持
 
-- **位置**：[internal/store/store.go:2186-2198](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2186-L2198)
+- **位置**：[internal/store/store.go:2186-2198]({repo}/internal/store/store.go#L2186-L2198)
 - **V113 评估理由**：Go 限制 _test.go 跨包导入
 - **独立验证**：
   1. 用 Grep 搜索 `//go:build|// \+build` 在 store.go：**无匹配**，确认 store.go 无任何 build tag ✅
@@ -142,7 +142,7 @@
 
 ### SEC-22-1 — DBExecForTest/DBQueryRowForTest 确认泄漏到生产二进制
 
-- **位置**：[internal/store/store.go:2186-2198](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2186-L2198)
+- **位置**：[internal/store/store.go:2186-2198]({repo}/internal/store/store.go#L2186-L2198)
 - **问题**：`DBExecForTest` 与 `DBQueryRowForTest` 两个测试辅助方法位于 `store.go`（非 `_test.go` 文件），无 `//go:build test` build tag，**确认编译进生产二进制**。
   - `DBExecForTest(query string, args ...interface{}) error` 接受原始 SQL 字符串，绕过封装方法的参数化约束
   - `DBQueryRowForTest(query string, args ...interface{}) *sql.Row` 同上
@@ -163,7 +163,7 @@
 - v5.21 报告中已标记「可接受现状」或「N/A」的项（SEC-3 / SEC-5 / CORR-3/4/6/9/10/11）
 - v5.22 不重新实施 v5.21 V113/V114 已闭合项，仅做对抗审核验证
 - 路径穿越 / CSRF / SQL 注入 / 权限边界 4 个维度：v5.22 改动文件（api.go panic 路径 / store.go cleanup / 测试文件 / NEW-5 文档）均不涉及用户输入路径变化，4 维度基线与 v5.21 一致，无新触发点
-- NEW-5 文档敏感信息扫描：仅 1 处 `http://localhost:8080，登录 admin/admin`（[abortcontroller-cpu-benchmark.md:86](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md#L86)），`admin/admin` 为 BUILD.md 已公开的默认开发凭据，非生产密钥，不构成泄露
+- NEW-5 文档敏感信息扫描：仅 1 处 `http://localhost:8080，登录 admin/admin`（[abortcontroller-cpu-benchmark.md:86]({repo}/docs/perf/abortcontroller-cpu-benchmark.md#L86)），`admin/admin` 为 BUILD.md 已公开的默认开发凭据，非生产密钥，不构成泄露
 - NEW-1 历史段重命名（V4-42~V4-53）：已验证 12 个引用的 review-v4.5~v5.6 报告文件全部存在（Glob 确认），无断链
 - 测试文件硬编码凭据扫描：4 个测试文件均使用 `password:"pw"` 测试约定（bcrypt 运行时生成 hash），无生产凭据硬编码
 
@@ -187,7 +187,7 @@ v5.22 改动（NEW-5 文档 + v5.21 V113/V114 实际改动验证）**未引入 P
 - 路径穿越：v5.22 改动不涉及 `filepath.Join(userInput, ...)` 新增点 ✅
 - 密钥泄露：NEW-5 文档 + 4 个测试文件扫描，无生产密钥泄露 ✅
 - CSRF：v5.22 改动不涉及 POST/PUT/DELETE 端点新增（cleanup 端点 v5.21 已审核）✅
-- 注入：`CleanupOldAIPlans` 使用 `?` 参数化（[store.go:2163](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2163)）✅
+- 注入：`CleanupOldAIPlans` 使用 `?` 参数化（[store.go:2163]({repo}/internal/store/store.go#L2163)）✅
 - 权限边界：`getAIPlanLightweightStatusHandler` / `getAIPlanStatusHandler` 均 `projectBelongsToUser` 守卫 + `plan.ProjectID != pid` 二次校验 ✅
 
 **可 tag v5.22**（安全维度 0 P0 / 0 P1，1 P2 已登记 v5.23 defer）。

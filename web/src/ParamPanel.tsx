@@ -1,7 +1,8 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Transform } from "./transform";
 import type { Keyframe, AIPlanItem } from "./api";
 import { hasKeyframeAt } from "./keyframeMath";
+import { useAutomaticQualityHold } from "./useLowBandwidth";
 
 // v4.2 P2-FE-3: 静态配置提升到模块级，避免每次渲染重建
 const COLOR_CONFIGS = [
@@ -15,7 +16,7 @@ const COLOR_CONFIGS = [
 interface ParamPanelProps {
   transform: Transform;
   fitMode: string;
-  onChange: (t: Transform) => void;
+  onChange: (t: Transform, fitMode?: string) => void;
   onFitModeChange: (mode: string) => void;
   onSave: () => void;
   onCopyAttrs: () => void;
@@ -35,11 +36,13 @@ interface ParamPanelProps {
   fadeOutSec?: number;
   onFadeChange?: (field: "fade_in_sec" | "fade_out_sec", value: number) => void;
   reverse?: boolean;
+  freeze?: boolean;
   onReverseToggle?: () => void;
   currentSec?: number;
   keyframes?: Keyframe[];
   onAddKeyframe?: (property: string) => void;
   onDeleteKeyframe?: (kid: number) => void;
+  onKeyframeEasing?: (kid: number, easing: string) => void;
   planItems?: AIPlanItem[];
   currentClipIndex?: number;
   onApplyPlanItem?: (index: number) => void;
@@ -123,11 +126,13 @@ export const ParamPanel = memo(function ParamPanel({
   fadeOutSec = 0,
   onFadeChange,
   reverse = false,
+  freeze = false,
   onReverseToggle,
   currentSec = 0,
   keyframes,
   onAddKeyframe,
   onDeleteKeyframe,
+  onKeyframeEasing,
   planItems,
   currentClipIndex,
   onApplyPlanItem,
@@ -138,6 +143,24 @@ export const ParamPanel = memo(function ParamPanel({
 }: ParamPanelProps) {
   // Task 6: 高级折叠开关（默认折叠）。调色/音量/淡入淡出/倒放/AI建议 移入 details
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const sliderPointers = useRef(new Set<number>());
+  const [sliderDragging, setSliderDragging] = useState(false);
+  useAutomaticQualityHold(sliderDragging);
+
+  useEffect(() => {
+    const endDrag = (event: PointerEvent) => {
+      if (sliderPointers.current.delete(event.pointerId) && sliderPointers.current.size === 0) setSliderDragging(false);
+    };
+    // A native slider can release the pointer outside the property panel.
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
+    window.addEventListener("lostpointercapture", endDrag, true);
+    return () => {
+      window.removeEventListener("pointerup", endDrag, true);
+      window.removeEventListener("pointercancel", endDrag, true);
+      window.removeEventListener("lostpointercapture", endDrag, true);
+    };
+  }, []);
 
   const handleNumChange =
     (field: keyof Transform) => (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,7 +174,6 @@ export const ParamPanel = memo(function ParamPanel({
         // v3.8 FE-V38-010: scale 下限钳制到 0.1，与手势路径 applyScale 一致，防 0/负值导致画面消失
         const clamped = field === "scale" ? Math.max(0.1, val) : val;
         onChange({ ...transform, [field]: clamped });
-        onFitModeChange("custom");
       }
     };
 
@@ -190,7 +212,9 @@ export const ParamPanel = memo(function ParamPanel({
   const kfButton = (property: string) => {
     const exists = kfExists(property);
     const disabled = !hasClip || (!onAddKeyframe && !onDeleteKeyframe);
+    const active = keyframes?.find((key) => key.id === kfIdAt(property));
     return (
+      <>
       <button
         aria-label={`Keyframe ${property}`}
         disabled={disabled}
@@ -199,11 +223,26 @@ export const ParamPanel = memo(function ParamPanel({
       >
         ◇
       </button>
+      {active && onKeyframeEasing && <select aria-label={`缓动 ${property}`} value={active.easing}
+        onChange={(event) => onKeyframeEasing(active.id, event.target.value)}>
+        <option value="linear">线性</option>
+        <option value="ease_in">缓入</option>
+        <option value="ease_out">缓出</option>
+        <option value="ease_in_out">缓入缓出</option>
+      </select>}
+      </>
     );
   };
 
   return (
     <div
+      onPointerDownCapture={(event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement && target.type === "range" && !target.disabled) {
+          sliderPointers.current.add(event.pointerId);
+          setSliderDragging(true);
+        }
+      }}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -253,6 +292,7 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="X"
           />
         </label>
+        {kfButton("tx")}
         <label style={labelStyle}>
           Y
           <input
@@ -265,6 +305,7 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="Y"
           />
         </label>
+        {kfButton("ty")}
         <label style={labelStyle}>
           缩放
           <input
@@ -277,8 +318,7 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="缩放"
           />
         </label>
-        {/* D2 v3.4: scale/rotation 关键帧按钮移除 —— 导出滤镜链不实现这些属性的动画，
-            保留会导致"预览动而导出静"的语义分叉。仅 brightness/contrast/saturation 有关键帧。 */}
+        {kfButton("scale")}
         <label style={labelStyle}>
           旋转
           <input
@@ -291,6 +331,7 @@ export const ParamPanel = memo(function ParamPanel({
             aria-label="旋转"
           />
         </label>
+        {kfButton("rotation")}
       </div>
 
       {/* Row 3: Fit mode */}
@@ -337,8 +378,7 @@ export const ParamPanel = memo(function ParamPanel({
               rotation: 0,
               flip_h: false,
               flip_v: false,
-            });
-            onFitModeChange("contain");
+            }, "contain");
           }}
         >
           重置
@@ -508,12 +548,12 @@ export const ParamPanel = memo(function ParamPanel({
           {/* 倒放(L-15) */}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button
-              style={!hasClip
+              style={!hasClip || freeze
                 ? { ...btnStyle, opacity: 0.4, cursor: "default" }
                 : reverse
                   ? { ...btnStyle, background: "var(--color-accent-blue)", borderColor: "var(--color-accent-blue)", color: "var(--color-accent-text)" }
                   : btnStyle}
-              disabled={!hasClip}
+              disabled={!hasClip || freeze}
               onClick={() => onReverseToggle?.()}
               aria-label={reverse ? "倒放（已开启）" : "倒放"}
             >

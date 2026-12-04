@@ -1,0 +1,40 @@
+
+> web@0.0.0 test
+> vitest run --passWithNoTests src/PreviewPlayer.test.tsx -t preserves native Range
+
+
+ RUN  v4.1.8 /workspace/docket-s4-m03-continuity/web
+
+ ❯ src/PreviewPlayer.test.tsx (91 tests | 1 failed | 90 skipped) 93ms
+     × preserves native Range with credentials only on same-origin previews 91ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/PreviewPlayer.test.tsx > PreviewPlayer 弱网降级 (F-02) > preserves native Range with credentials only on same-origin previews
+AssertionError: expected [ null, null ] to deeply equal [ Array(2) ]
+
+- Expected
++ Received
+
+  [
+-   "use-credentials",
+-   "use-credentials",
++   null,
++   null,
+  ]
+
+ ❯ src/PreviewPlayer.test.tsx:676:8
+    674|     const first = render(<PreviewPlayer {...props} />);
+    675|     expect([...first.container.querySelectorAll("video")].map(video =>…
+    676|       .toEqual(["use-credentials", "use-credentials"]);
+       |        ^
+    677|     first.unmount();
+    678|     try {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 90 skipped (91)
+   Start at  20:23:18
+   Duration  1.02s (transform 186ms, setup 55ms, import 240ms, tests 93ms, environment 501ms)

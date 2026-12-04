@@ -172,7 +172,7 @@ type PatternStats struct {
 ### 阶段 5（切片 31：真机验证 + 最终测试）
 - Docker 容器重建 + 健康检查（含数据库迁移验证：ai_plans/ai_strategy_weights 表 + 6 个新索引存在）。
 - 电脑浏览器全功能端到端测试：登录 → 新建项目 → 导入素材 → 编辑（split/trim/delete/move/merge/duplicate/transform/speed/volume/color/freeze/reverse/marker/keyframe/batch_delete）→ AI 计划生成/应用 → AI 建议气泡 → 预览（播放/暂停/全屏/scrub/帧步进/时间码显示正确）→ 导出 → 撤销/重做。
-- 手机浏览器真机测试（Tailscale `http://100.126.76.54:8080`）：触摸交互（双指缩放/长按拖动/修剪手柄/磁吸反馈）+ 性能感知。
+- 手机浏览器真机测试（Tailscale `http://{tailscale-ip}:8080`）：触摸交互（双指缩放/长按拖动/修剪手柄/磁吸反馈）+ 性能感知。
 - 多 subagent 多维度真机测试：
   - 功能完整性（Docker API + 浏览器自动化验证所有 P0+P1+L-05/L-06/L-07）。
   - 性能指标（P-03 中线帧 p95 < 300ms / P-04 主线程单帧 < 16ms / P-08 1080p 1 分钟 < 数分钟；Canvas 分层前后对比）。

@@ -148,3 +148,7 @@ func shouldFallbackToCopy(renameErr error) bool {
 	}
 	return errors.Is(renameErr, syscall.EXDEV)
 }
+
+func exclusiveRenameUnavailable(err error) bool {
+	return errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EOPNOTSUPP)
+}

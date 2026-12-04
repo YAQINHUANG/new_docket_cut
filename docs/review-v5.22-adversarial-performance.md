@@ -30,7 +30,7 @@
 
 ### 2.1 量化分析方法论合理性 ✅
 
-**位置**：[docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md)
+**位置**：[docs/perf/abortcontroller-cpu-benchmark.md]({repo}/docs/perf/abortcontroller-cpu-benchmark.md)
 
 文档采用「Chrome DevTools Performance 理论分析 + 定量估算」方法论，分 4 阶段对比 v5.20 setTimeout 与 v5.21 AbortController 在 unmount 后的开销：
 
@@ -82,7 +82,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 
 ### 3.1 PERF-2 — status 端点 gzip 压缩 ✅ 评估理由成立
 
-**位置**：[internal/api/api.go:6097-6130](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L6097-L6130)（`getAIPlanLightweightStatusHandler`）
+**位置**：[internal/api/api.go:6097-6130]({repo}/internal/api/api.go#L6097-L6130)（`getAIPlanLightweightStatusHandler`）
 
 **v5.21 V114 评估理由**：响应体最坏 ~520 字节，gzip 头开销 ~80 字节，gzip 压缩反而增加 CPU 开销。
 
@@ -96,7 +96,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 
 ### 3.2 PERF-6 — 索引写入开销量化 ✅ 评估理由成立
 
-**位置**：[internal/store/store.go:305](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L305)（`idx_ai_plans_status_created`）
+**位置**：[internal/store/store.go:305]({repo}/internal/store/store.go#L305)（`idx_ai_plans_status_created`）
 
 **v5.21 V114 评估理由**：`idx_ai_plans_status_created` 索引仅 ai_plans 写入时维护，ai_plans 写入频率低（用户主动触发「生成 AI 计划」），写放大可忽略。
 
@@ -111,7 +111,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 
 ### 3.3 PERF-1 — maxIterations=100 上限 ✅ 已闭合且无新问题
 
-**位置**：[internal/store/store.go:2143-2184](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2143-L2184)
+**位置**：[internal/store/store.go:2143-2184]({repo}/internal/store/store.go#L2143-L2184)
 
 **v5.22 验证启动期性能影响**：
 
@@ -123,7 +123,7 @@ PERF-5（AbortController CPU 占用未量化）通过 NEW-5 文档闭合：
 - 总计 500-2000ms（启动期可接受）
 - log.Printf 实际仅 1 次（循环外 WARN 或 completed 日志），非 100 次
 
-**澄清**：用户任务描述「10000 条删除 + 100 次 log.Printf」中「100 次 log.Printf」不准确。代码 [store.go:2168](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2168) 的 `log.Printf` 仅在 error 时触发（正常路径不输出）；[store.go:2178-2182](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2178-L2182) 的 `log.Printf` 在循环外仅输出 1 次（WARN 或 completed）。正常路径下 log.Printf 开销 < 1ms。
+**澄清**：用户任务描述「10000 条删除 + 100 次 log.Printf」中「100 次 log.Printf」不准确。代码 [store.go:2168]({repo}/internal/store/store.go#L2168) 的 `log.Printf` 仅在 error 时触发（正常路径不输出）；[store.go:2178-2182]({repo}/internal/store/store.go#L2178-L2182) 的 `log.Printf` 在循环外仅输出 1 次（WARN 或 completed）。正常路径下 log.Printf 开销 < 1ms。
 
 **结论**：PERF-1 修复合理，启动期性能影响可接受（最坏 2s，正常 < 100ms）。
 
@@ -137,7 +137,7 @@ v5.21 已修复的注释准确性问题（PERF-3 status 端点字节数注释、
 
 ### PERF-5-DOC-1 — NEW-5 文档内部一致性轻微不一致（P2）
 
-- **位置**：[docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md) §2.1 vs §2.3
+- **位置**：[docs/perf/abortcontroller-cpu-benchmark.md]({repo}/docs/perf/abortcontroller-cpu-benchmark.md) §2.1 vs §2.3
 - **问题**：
   - §2.1 表格描述 v5.20 最坏情况总开销为「unmount 后 2s 内事件队列占用 + 可能的 fetch 回调处理（~50-200ms 内 ~0.1% CPU）」，即总清理时间 = 2000ms + 50-200ms
   - §2.3 对比表「unmount 到完全清理时间」行 v5.20 列仅写「最长 2000ms」，未包含 fetch 回调处理时间 50-200ms
@@ -150,7 +150,7 @@ v5.21 已修复的注释准确性问题（PERF-3 status 端点字节数注释、
 
 ### PERF-TEST-1 — 测试预置 10010 条记录性能优化（P2）
 
-- **位置**：[internal/api/ai_plan_cleanup_test.go:199-206](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go#L199-L206)
+- **位置**：[internal/api/ai_plan_cleanup_test.go:199-206]({repo}/internal/api/ai_plan_cleanup_test.go#L199-L206)
 - **问题**：
   - `TestCleanupOldAIPlansMaxIterations` 预置 10010 条记录使用 for 循环单独 INSERT
   - 虽然有 BEGIN/COMMIT 事务包裹，但 10010 次单独 INSERT 在内存 SQLite 中仍需约 1-3s
@@ -166,7 +166,7 @@ v5.21 已修复的注释准确性问题（PERF-3 status 端点字节数注释、
 
 ### PERF-PWA-1 — sw.js CACHE_NAME 升级决策（P2）
 
-- **位置**：[web/public/sw.js:14](file:///e:/Qin/ai/new_docket_cut/web/public/sw.js#L14) + [web/src/pwa.test.ts:108](file:///e:/Qin/ai/new_docket_cut/web/src/pwa.test.ts#L108)
+- **位置**：[web/public/sw.js:14]({repo}/web/public/sw.js#L14) + [web/src/pwa.test.ts:108]({repo}/web/src/pwa.test.ts#L108)
 - **现状**：
   - `sw.js` `CACHE_NAME = 'v5.21-pwa-20260721'`
   - `pwa.test.ts` `allowedPrefixes = ["v5.21-pwa-", "v5.20-pwa-", ...]`（未含 `v5.22-pwa-`）
@@ -189,7 +189,7 @@ v5.21 已修复的注释准确性问题（PERF-3 status 端点字节数注释、
 - v5.21 V114 已评估跳过的 defer 项（PERF-2/PERF-5/PERF-6）—— 仅验证评估理由是否成立，不重新审核
 - v5.22 不重新实施 v5.21 V113/V114 已闭合项，仅做对抗审核验证
 - 非 v5.22 范围内的前端 React 组件 memoize / useCallback 优化（v5.22 无 React 组件改动）
-- `internal/api/api.go` panic 路径修复（[api.go:5972-5990](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5972-L5990)）—— 性能维度无影响（panic 是异常路径，recover 开销 < 1ms）
+- `internal/api/api.go` panic 路径修复（[api.go:5972-5990]({repo}/internal/api/api.go#L5972-L5990)）—— 性能维度无影响（panic 是异常路径，recover 开销 < 1ms）
 
 ---
 

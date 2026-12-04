@@ -1,0 +1,114 @@
+{
+  "version": "156.0.8078.79",
+  "baseline": {
+    "entry": "index-Cr67xGJ8.js",
+    "library": "SourceLibrary-CzDeutRf.js",
+    "lazyExport": "ExportPage-DERR0bS1.js",
+    "worker": "0fb394bb4ff922e8202580fd0b2f42dfdac87a0fec8cd364309511856b8c3e42",
+    "project": {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 60,
+      "oldWarmed": "/assets/SourceLibrary-CzDeutRf.js",
+      "oldMissing": "/assets/ExportPage-DERR0bS1.js"
+    }
+  },
+  "candidate": {
+    "entry": "index-CiGNCpej.js",
+    "library": "SourceLibrary-CZ38-fij.js",
+    "lazyExport": "ExportPage-CxnLfPBZ.js",
+    "worker": "afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e"
+  },
+  "errors": [
+    {
+      "stage": "offline read-only and fresh offline shell",
+      "stack": "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n\n  assert(await split.isDisabled())\n\n    at file:///workspace/new_cut_s4/web/scripts/browser-s4-upgrade.mjs:183:3"
+    }
+  ],
+  "traffic": [
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/index-Cr67xGJ8.js",
+      "status": 200,
+      "worker": false
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceBrowser-C70gFa6-.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourcePreviewModal-BvmjSmCL.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "older build and warmed lazy chunk",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/SourceLibrary-CzDeutRf.js",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/ExportPage-DERR0bS1.js",
+      "status": 404,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-LfyvWChM.css",
+      "status": 200,
+      "worker": true
+    },
+    {
+      "stage": "candidate update at the same origin",
+      "path": "/assets/index-CiGNCpej.js",
+      "status": 200,
+      "worker": true
+    }
+  ],
+  "fixture": {
+    "path": "S4-long.mp4",
+    "sha256": "87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6",
+    "bytes": 611708
+  },
+  "upgrade": {
+    "directWarmed": 404,
+    "directMissing": 404,
+    "cached": 200,
+    "missing": 404,
+    "keys": [
+      "v5.39-pwa-20260727",
+      "s4-unrelated-acceptance-cache",
+      "v5.40-pwa-20261129"
+    ],
+    "oldTabRecovered": true
+  }
+}

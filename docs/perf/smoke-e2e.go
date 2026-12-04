@@ -71,19 +71,20 @@ func main() {
 		data, _ := io.ReadAll(resp.Body)
 		return data, resp.StatusCode, nil
 	}
-	patch := func(path string, body any) (int, error) {
+	patch := func(path string, body any) ([]byte, int, error) {
 		b, _ := json.Marshal(body)
 		req, err := http.NewRequest("PATCH", *baseURL+path, bytes.NewReader(b))
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			return 0, err
+			return nil, 0, err
 		}
 		defer resp.Body.Close()
-		return resp.StatusCode, nil
+		data, _ := io.ReadAll(resp.Body)
+		return data, resp.StatusCode, nil
 	}
 	del := func(path string) (int, error) {
 		req, err := http.NewRequest("DELETE", *baseURL+path, nil)
@@ -248,11 +249,25 @@ func main() {
 		if code != 200 && code != 201 {
 			return fmt.Errorf("append clip status=%d", code)
 		}
-		var c struct{ ID int64 `json:"id"` }
+		var c struct {
+			Clips []struct {
+				ID       int64 `json:"id"`
+				SourceID int64 `json:"source_id"`
+			} `json:"clips"`
+		}
 		if err := json.Unmarshal(data, &c); err != nil {
 			return fmt.Errorf("parse clip: %w", err)
 		}
-		clipID = c.ID
+		if len(c.Clips) != 1 {
+			return fmt.Errorf("append clip should return 1 clip, got %d", len(c.Clips))
+		}
+		if c.Clips[0].ID <= 0 {
+			return fmt.Errorf("append clip returned invalid clip id %d", c.Clips[0].ID)
+		}
+		if c.Clips[0].SourceID != sourceID {
+			return fmt.Errorf("append clip source id=%d, want %d", c.Clips[0].SourceID, sourceID)
+		}
+		clipID = c.Clips[0].ID
 		return nil
 	})
 
@@ -286,21 +301,60 @@ func main() {
 		if err := json.Unmarshal(data, &resp); err != nil {
 			return fmt.Errorf("parse split: %w", err)
 		}
-		if len(resp.Clips) < 2 {
+		if len(resp.Clips) != 2 {
 			return fmt.Errorf("split should produce 2 clips, got %d", len(resp.Clips))
+		}
+		foundOriginal := false
+		foundOther := false
+		for _, clip := range resp.Clips {
+			if clip.ID <= 0 {
+				return fmt.Errorf("split returned invalid clip id %d", clip.ID)
+			}
+			if clip.ID == clipID {
+				foundOriginal = true
+			} else {
+				foundOther = true
+			}
+		}
+		if !foundOriginal || !foundOther {
+			return fmt.Errorf("split did not retain original clip %d and create a distinct clip", clipID)
 		}
 		return nil
 	})
 
 	// ---- 9. Transform 变换 ----
 	record("Transform 变换", func() error {
-		code, err := patch(fmt.Sprintf("/api/projects/%d/clips/%d/transform", projectID, clipID),
+		data, code, err := patch(fmt.Sprintf("/api/projects/%d/clips/%d/transform", projectID, clipID),
 			map[string]any{"scale": 1.2, "rotation": 90})
 		if err != nil {
 			return fmt.Errorf("transform: %w", err)
 		}
 		if code != 200 {
 			return fmt.Errorf("transform status=%d", code)
+		}
+		var resp struct {
+			Clips []struct {
+				ID       int64   `json:"id"`
+				Scale    float64 `json:"scale"`
+				Rotation float64 `json:"rotation"`
+			} `json:"clips"`
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return fmt.Errorf("parse transform: %w", err)
+		}
+		found := false
+		for _, clip := range resp.Clips {
+			if clip.ID != clipID {
+				continue
+			}
+			found = true
+			if clip.Scale != 1.2 || clip.Rotation != 90 {
+				return fmt.Errorf("transform clip %d values scale=%v rotation=%v, want scale=1.2 rotation=90", clipID, clip.Scale, clip.Rotation)
+			}
+			break
+		}
+		if !found {
+			return fmt.Errorf("transform response missing clip %d", clipID)
 		}
 		return nil
 	})

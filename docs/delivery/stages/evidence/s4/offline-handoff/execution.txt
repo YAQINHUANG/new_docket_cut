@@ -1,0 +1,48 @@
+S4 模块 2 受控运行与复验入口
+
+环境与输入
+Chromium 156.0.8078.79、Playwright Core 1.60.0、Node 24.22.3、Go 1.26.3、FFmpeg 7.1.5。
+所有端口绑定 127.0.0.1。两次终版用独立 Chromium 进程、临时 SQLite、合成会话和实际 Vite / Go 构建。
+终版隔离工作树为 b85a996d2a554c43dc5854e4a928f2b25d50dc6a / 423cbdef65c26c2c4d7c937109a28a1e6fc4781f。
+基线的 Go 与 Vite 产物复用 §13 直连产物。git diff 核对 3a8b559..0f7b75a 的 web、cmd、internal 无变化。
+构建、全部 23 个候选静态文件及原始报告的 SHA-256 见 builds.json。
+合成素材沿用 §13 的 S4-long.mp4，生成命令见 ../pwa-handoff/execution.txt。
+仅测试配置的 FFmpeg 包装器会等待释放标志，随后执行实际 FFmpeg。Go API 和 SQLite 产生 pending、ready 及历史版本。
+
+构建和检查
+W 为隔离工作树，B 为候选产物目录，GO 指向 Go 1.26.3。GOPATH、GOCACHE 使用本地工具链缓存。
+
+0  (cd "$W/web" && npm ci --offline --cache "$npmCache" --no-fund --no-audit)
+0  (cd "$W/web" && npm run build)
+0  (cd "$W" && "$GO" build -buildvcs=false -o "$B/server" ./cmd/server)
+0  cp -a "$W/web/dist" "$B/dist"
+0  (cd "$B" && sha256sum server && find dist -type f -print0 | sort -z | xargs -0 sha256sum)
+0  (cd "$W" && "$GO" test -buildvcs=false -tags test ./cmd/server -run TestServiceWorkerRevalidationUsesContent -count=1 -v)
+0  (cd "$W/web" && npx --no-install vitest run --pool=threads --maxWorkers=1)   46 文件，1004 项
+0  开发工作树定向 Vitest api.test.ts、SourceLibrary.test.tsx、EditorPage.test.tsx   3 文件，255 项
+1  npm run lint 在起点与终版各执行一次。归一化工作树路径与空白后，两份结果逐行一致，7 错误／2 警告。
+0  node --check web/scripts/browser-s4-offline.mjs 与 web/scripts/s4-pwa-boundaries.mjs
+0  git diff --check、git diff --cached --check、账本相对链接及 JSON 校验
+
+复跑浏览器
+在对应工作树运行。OUT 为已创建的空目录，ORIGIN 为 http://127.0.0.1:前端端口，PORT 是单独的上游端口。
+BUILD 包含 dist 与 server，FIXTURE 指向合成 MP4。默认 lossMode=0 截断响应体，lossMode=1 在响应头前断开。
+
+  PLAYWRIGHT_MODULE="$playwrightCore" S4_ORIGIN="$ORIGIN" S4_BACKEND_PORT="$PORT" \
+    S4_OUT="$OUT" S4_BUILD="$BUILD" S4_FIXTURE="$FIXTURE" S4_LOSS_BEFORE_HEADERS="$lossMode" \
+    timeout "$timeBudget" node web/scripts/browser-s4-offline.mjs
+
+浏览器记录                           端口/上游      外层时限   退出   结果
+before.json                         45211/45212     100s       1     已审基线的真实异常，服务端 ready 与页面 pending 并存
+dev-locator.json                    45213/45214     150s       1     新项目检查误计入文件浏览器的同名合成文件
+dev-before-headers-count.json       45215/45216     150s       1     预跑按一次传输计数，代理实收 5 次
+dev-clock-timeout.json              45217/45218     150s       1     等待第 2 个拒绝握手的探针超时
+dev-before-headers.json             45219/45220     150s       0     预跑证实应用一次，传输五次，版本只增加一次
+partial-body.json                   45221/45222     150s       0     终版，截断响应体，Worker 接管和关闭两组
+before-headers.json                 45223/45224     150s       0     终版，响应头前断开，Worker 接管和关闭两组
+
+终版引入实钟等待以处理真实关闭事件，再推进浏览器定时器档位。额外虚拟推进量为 2000/2500 ms。
+截断响应体与响应头前断开分别计数。应用侧监听页面请求，代理侧按收到的上游响应计数，
+通过服务端编辑版本和回执确认一次状态变更。代理只丢弃实验项目特定的撤销响应或带操作 ID 的读取。
+普通项目状态 GET 和健康检查按真实 HTTP 转发。短断网使用 Chromium 上下文实际断网开关。
+各 JSON 是脚本写出的原始报告。报告只包含合成编号、HTTP/WS 事件、产物摘要和断言结果。

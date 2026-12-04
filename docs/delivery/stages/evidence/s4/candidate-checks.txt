@@ -1,0 +1,15 @@
+Tested source 980d21ca01cbdb645864542b0494c0a3c7d7b4a2
+Tree e6736514e60a9354bb333d94ab11a18d7954d8a6
+Go 1.26.3 linux/amd64
+Node 24.22.3
+Vite 8.0.16
+Chromium 156.0.8078.79
+
+Go production build, TypeScript and Vite build: exit 0
+Go short, vet, staticcheck, targeted race and actual FFmpeg feature matrix: exit 0
+Vitest 45 files, 984 tests: exit 0
+Candidate real Chromium upgrade/offline/history/export: exit 0
+ESLint via the configuration's local binary: exit 1
+S3 baseline ESLint: 6 errors and 3 warnings
+S4 candidate ESLint: 6 errors and 2 warnings
+The preview transform callback's dependency warning was removed; the remaining findings match S3.

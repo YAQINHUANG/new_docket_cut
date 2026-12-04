@@ -113,7 +113,7 @@ v1.9 为 P2 代码质量清理，含 2 项前端性能优化：
 
 ## 待真机验证（v1.9 发布后）
 
-用户在 v1.9 发布后可通过 Tailscale 访问 `http://100.126.76.54:8080` 进行真机性能验证，按 `realdevice-v1.9-plan.md` 执行：
+用户在 v1.9 发布后可通过 Tailscale 访问 `http://{tailscale-ip}:8080` 进行真机性能验证，按 `realdevice-v1.9-plan.md` 执行：
 
 - [ ] Chrome DevTools Performance 录制 Timeline 滚动交互（验证 P0-PERF-2 静态层 blit 收益）
 - [ ] React Profiler 量化 Timeline render 次数（验证 P1-PERF-3 draw useRef 收益）

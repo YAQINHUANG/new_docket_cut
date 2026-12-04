@@ -3,7 +3,7 @@
 > **Supersedes**: `docs/agent-prompt-v5.31.md`（v5.31 已完成）
 > **基线 HEAD**: `ebbfe79`（v5.32）
 > **工作流**: `codex-engineering-workflows` / `feature-addition`（主工作流，TDD RED→GREEN→REFACTOR）
-> **参考文件**: `C:\Users\huang\.agents\skills\codex-engineering-workflows\references\feature-addition.md`
+> **参考文件**: `C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\feature-addition.md`
 > **需求文档**: `docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md` V11
 
 ---

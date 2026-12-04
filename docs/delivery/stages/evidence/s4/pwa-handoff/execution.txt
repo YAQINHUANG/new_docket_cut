@@ -1,0 +1,79 @@
+S4 §13 Chromium 回归与复跑命令
+
+环境
+Chromium 156.0.8078.79，Playwright Core 1.60.0，Node 24.22.3，npm 11.19.1，
+Go 1.26.3 linux/amd64，FFmpeg 7.1.5。所有 HTTP 端口绑定 127.0.0.1。
+以 builds.json 列出的 SHA 分别检出干净工作树。直连和代理使用分开构建的 Go 可执行文件、
+Vite 目录、Chromium 浏览器、临时数据库和会话。两份候选静态文件逐项哈希相同。
+Go 构建未用 -trimpath，两份二进制嵌入各自工作树的 cmd/server/main.go 路径。
+
+准备
+以 W 表示当前构建的工作树，B 表示 builds.json 对应的产物目录，R 表示证据运行目录的父目录。
+GO 指向 Go 1.26.3，PLAYWRIGHT_MODULE 指向本地 Playwright Core 1.60.0。
+旧版本基线、原远端及两份最终候选分别执行以下命令。除特别注明外，均退出 0。
+
+  (cd "$W/web" && npm ci --offline --cache "$npmCache" --no-fund --no-audit)
+  (cd "$W/web" && npm run build)
+  (cd "$W" && "$GO" build -buildvcs=false -o "$B/server" ./cmd/server)
+  cp -a "$W/web/dist" "$B/dist"
+  (cd "$B" && sha256sum server && find dist -type f -print0 | sort -z | xargs -0 sha256sum)
+
+最早两个默认 Go 构建均因 Git VCS 标记读取返回 128 而退出 1，改用 -buildvcs=false 构建。
+测试中的 Worker 文件均来自 Vite。用 touch 设置旧基线 15:26:11 UTC，候选 15:22:35 UTC，
+复现构建时间逆序。设置时间只作用于独立产物的 dist/sw.js。
+
+  touch -d 2026-11-29T15:26:11Z "$old/dist/sw.js"
+  touch -d 2026-11-29T15:22:35Z "$new/dist/sw.js"
+
+合成素材生成退出 0，FFmpeg 参数取自 scripts/s4-browser-acceptance.sh。
+
+  ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=s=1920x1080:r=25:d=60' \
+    -f lavfi -i 'sine=frequency=660:sample_rate=48000:duration=60' \
+    -vf "drawbox=c=yellow:t=fill:enable='lt(t,20)',drawbox=c=cyan:t=fill:enable='between(t,20,39.999)',drawbox=c=magenta:t=fill:enable='gte(t,40)',drawbox=x=8:y=8:w=96:h=96:c=gray:t=fill" \
+    -c:v libx264 -preset ultrafast -threads 2 -pix_fmt yuv420p -c:a aac -movflags +faststart "$fixtures/S4-long.mp4"
+
+浏览器命令
+在指定测试脚本工作树内运行。先用 mkdir 创建对应的独立 run 目录。
+origin 填 http://127.0.0.1:端口。仅代理组设置 backend 为表中上游端口。
+每组运行一次，不以重跑覆盖该组的原始报告。新标签 load 限时 30 秒。
+
+  S4_PWA_BOUNDARIES=1 S4_ORIGIN="$origin" S4_BACKEND_PORT="${backend:-}" S4_OUT="$R/$run" \
+    S4_BASELINE="$old" S4_CANDIDATE="$new" S4_FIXTURES="$fixtures" \
+    PLAYWRIGHT_MODULE="$PLAYWRIGHT_MODULE" node web/scripts/browser-s4-upgrade.mjs
+
+run                          origin/upstream   旧→新                           退出   证据
+baseline-direct              45178             70ae966→8eb7e70                 1     before-initial.json
+baseline-direct-strict       45181             70ae966→8eb7e70                 1     before-stops-at-offline.json
+baseline-boundaries          45182             70ae966→8eb7e70                 1     before.json
+direct-final                 45183             70ae966→717617a                 0     direct-before-proxy-instrumentation.json
+proxy-final                  45184/45185       8eb7e70→717617a                 1     proxy-http-only-first.json
+proxy-verified               45186/45187       70ae966→717617a                 1     proxy-http-only-second.json
+release-direct               45188             70ae966→ffd8923                 0     direct-before-first-nav-record-fix.json
+release-proxy                45189/45190       70ae966→ffd8923                 0     proxy-before-first-nav-record-fix.json
+handoff-direct               45191             70ae966→3a8b559                 0     direct.json
+handoff-proxy                45192/45193       70ae966→3a8b559                 0     proxy.json
+
+对照组最后一次使用 717617a 中的测试脚本。两个 HTTP-only 代理回归均停在导入后源面板就绪。
+验证脚本随后加入本地 WebSocket 升级转发，终版两组均使用静态资源确实不同的旧版和候选。
+ffd8923 两组通过业务断言，但后续退出后 reload 覆盖了首次文档提交时间。3a8b559 仅记录第一次提交，
+将失败监听限制在首次导航，并在新标签登录后等待已存在的合成项目。
+固定新候选在 HTTP 对照及代理设施调整期间的产品文件逐字一致，只有测试工具更新。
+
+检查
+0  基线服务端定向 go test -buildvcs=false -tags test ./cmd/server -run TestServiceWorkerRevalidationUsesContent -count=1 -v
+1  初次误用 node --test web/scripts/s4-upgrade-wait.test.mjs。该文件使用 Vitest runner API。
+0  npx --no-install vitest run src/pwa.test.ts scripts/s4-upgrade-wait.test.mjs --pool=threads --maxWorkers=1（23 项）
+0  717617a 上 go test -buildvcs=false -tags test ./... -short -count=1 -timeout 300s。与最终运行时代码相同。
+0  3a8b559 上 go test -buildvcs=false -tags test ./cmd/server -run TestServiceWorkerRevalidationUsesContent -count=1 -v
+0  ffd8923 上 npx --no-install tsc -b --pretty false。3a8b559 的两次 npm run build 均含同一 TypeScript 编译。
+0  ffd8923 上 npx --no-install vitest run --pool=threads --maxWorkers=1（46 文件，1001 项）。
+0  3a8b559 上 npx --no-install vitest run --pool=threads --maxWorkers=1（46 文件，1001 项）。
+1  ffd8923 上 npm run lint。与 8eb7e70 的 7 个错误、2 个警告一致，均在原有文件。
+0  node --check web/public/sw.js、web/scripts/browser-s4-upgrade.mjs、web/scripts/s4-pwa-boundaries.mjs
+0  git diff --check、git diff --cached --check、相对链接与 JSON 校验
+
+证据
+各 JSON 为 Chromium 脚本原始 upgrade.json，只将失败堆栈的本地工作树路径替换为占位符。
+chromium-netlog.json 只收录 /sw.js、合成代理媒体及合成导出的 HTTP 头部和缓存事件计数，
+同时记录完整报告及全量 NetLog 的 SHA-256。完整 NetLog 在本地 R/<run>/netlog.json。
+原始两次历史导航超时及隔离复验保存在上一级 preview-feedback，摘录见 historical-observations.json。

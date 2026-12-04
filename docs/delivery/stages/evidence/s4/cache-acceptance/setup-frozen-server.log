@@ -1,0 +1,10 @@
+2026/11/29 05:03:40 recovered stale status: exports=0 sources=0
+2026/11/29 05:03:40 listening on 127.0.0.1:4211
+2026/11/29 05:03:43 processing job 1 kind=import
+2026/11/29 05:04:00 processing job 2 kind=import
+2026/11/29 05:04:07 probeFileHandler: Probe "/tmp/newcut-s4-cache/frozen/media/s4-5.mp4": ffprobe: signal: killed
+2026/11/29 05:04:10 processing job 3 kind=import
+2026/11/29 05:04:32 processing job 4 kind=import
+2026/11/29 05:04:58 processing job 5 kind=import
+2026/11/29 05:05:26 shutting down...
+2026/11/29 05:05:26 server stopped

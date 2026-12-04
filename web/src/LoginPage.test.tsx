@@ -10,6 +10,7 @@ vi.mock("./api", () => ({
   initApiBaseFromStorage: vi.fn(),
   isApiBaseConfigured: vi.fn(() => false),
   login: vi.fn(),
+  health: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock("./native", () => ({

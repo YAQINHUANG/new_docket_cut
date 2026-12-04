@@ -6,14 +6,42 @@ import { ProjectsPage } from "./ProjectsPage";
 import { EditorPage } from "./EditorPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
+import { useLowBandwidth } from "./useLowBandwidth";
+
+const insecureNoticeKey = "docket.insecureNoticeDismissed";
 
 export default function App() {
+  const [noticeDismissed, setNoticeDismissed] = useState(() => {
+    try { return localStorage.getItem(insecureNoticeKey) === "1"; }
+    catch { return false; }
+  });
+  if (globalThis.isSecureContext) return <AppContent />;
+  function dismissNotice() {
+    setNoticeDismissed(true);
+    try { localStorage.setItem(insecureNoticeKey, "1"); }
+    catch { /* The current view can still dismiss the notice. */ }
+  }
+  return (
+    <div className="app-insecure">
+      {!noticeDismissed && (
+        <div className="connection-notice">
+          <p>当前不是安全连接，添加到桌面和断网页面不可用</p>
+          <button type="button" onClick={dismissNotice} aria-label="关闭非安全连接提示">关闭</button>
+        </div>
+      )}
+      <AppContent />
+    </div>
+  );
+}
+
+function AppContent() {
   // null=正在用 cookie 探测会话；避免刷新后有有效 cookie 仍强制登录 (v5.5 P1-FE-1)
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [projectId, setProjectId] = useState<number | null>(null);
   // v5.6 P1-FE-2: 网络错误不误判为未登录
   const [bootError, setBootError] = useState(false);
   const [bootRetry, setBootRetry] = useState(0);
+  useLowBandwidth(authed === true && !bootError);
   const nativeNeedsBackend = isNativePlatform() && !isApiBaseConfigured();
 
   useEffect(() => {

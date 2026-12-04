@@ -79,3 +79,36 @@ describe("App 会话恢复 (v5.5/v5.6)", () => {
     await waitFor(() => expect(screen.getByText("mock-projects")).toBeInTheDocument());
   });
 });
+
+it.each([false, true])("按安全连接状态显示安装提示 (%s)", async (secure) => {
+  vi.stubGlobal("isSecureContext", secure);
+  try {
+    vi.mocked(api.listProjects).mockRejectedValueOnce(new AuthError());
+    render(<App />);
+    await screen.findByText("mock-login");
+    const notice = screen.queryByText("当前不是安全连接，添加到桌面和断网页面不可用");
+    if (secure) expect(notice).toBeNull();
+    else expect(notice).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("HTTP 提示可以关闭，重新打开后保持关闭", async () => {
+  vi.stubGlobal("isSecureContext", false);
+  try {
+    vi.mocked(api.listProjects).mockResolvedValue([]);
+    const { unmount } = render(<App />);
+    await screen.findByText("mock-projects");
+    fireEvent.click(screen.getByRole("button", { name: "关闭非安全连接提示" }));
+    expect(screen.queryByText(/当前不是安全连接/)).toBeNull();
+    expect(screen.getByText("mock-projects")).toBeInTheDocument();
+    unmount();
+    render(<App />);
+    await screen.findByText("mock-projects");
+    expect(screen.queryByText(/当前不是安全连接/)).toBeNull();
+  } finally {
+    localStorage.removeItem("docket.insecureNoticeDismissed");
+    vi.unstubAllGlobals();
+  }
+});

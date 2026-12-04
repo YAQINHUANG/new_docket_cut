@@ -13,7 +13,7 @@
 
 - 修复 `deepseek-r1:1.5b-opt` 在 JSON Schema 返回空 `items` 后普通 JSON 回退产生畸形响应的问题：回退提示改为短提示和当前片段合法中点示例，响应仍执行 `version`、`clip_id`、动作和时间边界的 fail-closed 校验；新增回退提示长度回归测试。
 - 隔离服务 `18081` 最终二进制实测计划 30：`202` → `pending`，计划含 1 个 `split`；应用后状态为 `applied`，片段数 `4→5`。
-- 指定 Redroid `192.168.192.159:5554` PWA 最终实测计划 31：界面显示“当前计划 1 项”及“接受/拒绝”，点击接受后状态为 `applied`，片段数 `5→6`。Go test/vet/staticcheck、Vitest `43/901`、tsc/build、CodeGraph sync/status 均通过。未提交 Git。
+- 指定 Redroid `{lan-ip}:5554` PWA 最终实测计划 31：界面显示“当前计划 1 项”及“接受/拒绝”，点击接受后状态为 `applied`，片段数 `5→6`。Go test/vet/staticcheck、Vitest `43/901`、tsc/build、CodeGraph sync/status 均通过。未提交 Git。
 
 ### V102 Ollama 状态与耗时误判修正（2026-08-07）
 
@@ -32,29 +32,29 @@
 
 ### V99 5554 PWA AI 控件可达性与真实触发回归（2026-08-07）
 
-- 5554 `192.168.192.159:5554` 已上线并加载最新 PWA；AI/属性/移动 Tab 的 Timeline 高度从 60px 进一步收敛到 30px，真实 UI dump 证明“生成 AI 计划”按钮完整可见，点击后按钮进入“生成中...”，后端创建计划并返回 `pending`。
+- 5554 `{lan-ip}:5554` 已上线并加载最新 PWA；AI/属性/移动 Tab 的 Timeline 高度从 60px 进一步收敛到 30px，真实 UI dump 证明“生成 AI 计划”按钮完整可见，点击后按钮进入“生成中...”，后端创建计划并返回 `pending`。
 - 当前 Ollama 返回合法但为空的 `items`，非空计划查看/应用没有独立 UI 证据，继续标记 BLOCKED；这不等同于 5554 或前端触发失败。Vitest `43/900`、Go test/vet/staticcheck、tsc/build、Markdownlint、CodeGraph sync 均通过。未提交 Git。
 
 ### V98 离线 AI 计划按钮状态修复（2026-08-07）
 
 - 离线时 AI 计划按钮现在直接禁用并显示只读状态，避免用户误触后才收到拒绝提示；新增前端回归测试，完整 `EditorPage.test.tsx` 为 `121/121`。
-- 指定 `192.168.192.159:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
+- 指定 `{lan-ip}:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
 
 ### V97 Ollama 视觉描述非流式契约修复（2026-08-07）
 
 - 对抗性自审发现视觉描述未显式设置 `stream=false`；真实 Ollama 默认返回 NDJSON，单 JSON 解析会失败。补请求契约测试并在客户端固定非流式响应，保留现有重试和错误脱敏边界。
-- `go test ./internal/llm -run 'TestOllamaClientDescribeImage|TestOllamaClientGeneratePlan' -count=1` 通过；完整门禁此前已通过。指定 `192.168.192.159:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
+- `go test ./internal/llm -run 'TestOllamaClientDescribeImage|TestOllamaClientGeneratePlan' -count=1` 通过；完整门禁此前已通过。指定 `{lan-ip}:5554` PWA AI 触发/查看/应用仍未验收。未提交 Git。
 
 ### V96 移动端 AI 控件可达性修复（2026-08-07）
 
 - 自审发现 AI/属性/移动 Tab 的固定预览区在 Redroid 竖屏上压缩底部操作区，AI 计划按钮不可达；将这些 Tab 的预览高度收敛到 `20vh`，剪辑 Tab 保持 `45vh`，新增 4 个 Tab 高度回归断言。
-- `EditorPage.test.tsx` 定向测试及完整文件 `120` 项通过，生产构建通过。5551 仅作为滚动可达性诊断，指定 `192.168.192.159:5554` 尚未上线，PWA AI 生成/查看/应用仍未验收。未提交 Git。
+- `EditorPage.test.tsx` 定向测试及完整文件 `120` 项通过，生产构建通过。5551 仅作为滚动可达性诊断，指定 `{lan-ip}:5554` 尚未上线，PWA AI 生成/查看/应用仍未验收。未提交 Git。
 
 ### V95 Ollama 真链路与对抗性自审收口（2026-08-07）
 
 - 隔离服务 `18081` 使用当前电脑 Ollama 完成空项目/带片段项目计划生成：API `202`，状态 `pending`，计划 JSON 可解析；应用计划后片段数保持不变。错误模型返回 `failed`，未产生部分时间线写入。
 - Ollama `error` 字段不再被视觉描述路径吞掉；新增回归测试。`go test -tags test ./... -short`、`go vet -tags test ./...`、`staticcheck -tags test ./...`、前端 Vitest `43/897`、tsc、build、定向 Markdownlint 和 CodeGraph sync 均通过。
-- Redroid `192.168.192.159:5554` 首轮 PWA 页面/登录页前置回归通过；带运行时凭据复跑因设备 offline 失败，PWA AI 触发/应用未取得独立 UI 证据。未提交 Git。
+- Redroid `{lan-ip}:5554` 首轮 PWA 页面/登录页前置回归通过；带运行时凭据复跑因设备 offline 失败，PWA AI 触发/应用未取得独立 UI 证据。未提交 Git。
 
 ### V94 本地 Ollama AI 计划生成实现（2026-08-07）
 
@@ -76,13 +76,13 @@
 
 ### V91 当前 5554 回归与 Docker/fnOS 运行环境阻断（2026-08-06）
 
-- 当前源码在 `192.168.192.159:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 p50/p95/p99=`126/150/153ms`、P-08=`712ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
+- 当前源码在 `{lan-ip}:5554` redroid 原生 HTTPS 回归 exit `0`；登录、项目、Photo Picker、上传/导入 `202`→`ready`、素材 UI、追加片段、480p 导出通过，P-03 p50/p95/p99=`126/150/153ms`、P-08=`712ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
 - 飞牛 `443/445/5666/5667` 可达但项目常见端口无响应，`5666/5667` 仍是 fnOS 管理页；本机 Docker CLI 与 `127.0.0.1:8080` 请求超时，不能作为项目服务验收证据。
 - 证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍为外部阻断。未执行 Docker Desktop 重启、飞牛管理登录、远端写入或 SMB 读取。
 
 ### V90 飞牛 ZeroTier 应用端口只读预检（2026-08-05）
 
-- 只读复核飞牛 ZeroTier 地址 `192.168.192.159`：TCP `443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。
+- 只读复核飞牛 ZeroTier 地址 `{lan-ip}`：TCP `443/445/5666/5667` 可达，`3000/5000/8000/8080/8443/8888/9000/9090/10000` 均未监听；`5666/5667` 返回 fnOS 管理页，`/api/health` 为 `404`，未发现项目 API。
 - `scripts/smb-acceptance-v539.contract.ps1`、`scripts/bootstrap-android-v539.ps1 -SkipSync` 和 `scripts/redroid-native-media-v539.contract.ps1` 均 exit `0`；Android bootstrap 当前 production CA=`NOT_PROVIDED`。
 - 异地组网及 redroid→飞牛 ZeroTier 路径已确认，但项目服务实际部署/API 端口、可信 CA、SMB 授权、实体设备、真机性能和 release keystore 仍为外部阻断；未执行远端写入、管理登录或 SMB 读取。
 
@@ -94,7 +94,7 @@
 
 ### V88 当前提交后 5554 原生 HTTPS 受控回归（2026-08-05）
 
-- 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+- 在提交 `a7cd0f4` 后以 Java 21/Android SDK 重跑 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
 - 登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和 480p 导出通过；P-03 100 个有效样本 p50/p95/p99=`150/226/346ms`，P-08=`690ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
 - 证据等级为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；异地组网及 redroid→飞牛 ZeroTier 路径已确认，但真实 CA、飞牛项目 API/实际端口、授权 NAS/SMB、实体 Android/鸿蒙、物理触控、真实账号/素材、弱网、真机性能和 release keystore 仍未闭合。未执行远端写操作。
 
@@ -106,30 +106,30 @@
 
 ### V86 redroid 经 ZeroTier 直达 fnOS 与应用端口复核（2026-08-05）
 
-- 5554 redroid 通过 ZeroTier/飞牛宿主 `192.168.192.159` 访问 `80/443/445/5666/5667` 均成功；`https://192.168.192.159:5667/` 与 Tailscale `100.97.138.46:5667` 页面正文均为 4598 字节、SHA-256=`5D3A4400D57E99D4D3DF9205BE93B770AF22ACD2009FF6CF27C50988181DF0F`，确认两地址指向同一 fnOS 管理服务。
-- redroid 与当前电脑访问飞牛 `192.168.192.159:8080` 均失败；`5667` 是 fnOS 管理页，不是项目 API。异地组网与 redroid→飞牛路径已确认，当前阻断转为飞牛应用服务部署/实际 API 端口、可信 CA、授权 NAS、实体设备与发布签名。
+- 5554 redroid 通过 ZeroTier/飞牛宿主 `{lan-ip}` 访问 `80/443/445/5666/5667` 均成功；`https://{lan-ip}:5667/` 与 Tailscale `{tailscale-ip}:5667` 页面正文均为 4598 字节、SHA-256=`5D3A4400D57E99D4D3DF9205BE93B770AF22ACD2009FF6CF27C50988181DF0F`，确认两地址指向同一 fnOS 管理服务。
+- redroid 与当前电脑访问飞牛 `{lan-ip}:8080` 均失败；`5667` 是 fnOS 管理页，不是项目 API。异地组网与 redroid→飞牛路径已确认，当前阻断转为飞牛应用服务部署/实际 API 端口、可信 CA、授权 NAS、实体设备与发布签名。
 - 未执行未授权 SSH 登录、SMB 读取、管理页登录、远端容器启动或配置修改。
 
 ### V85 当前 5554 回归与 redroid→fnOS 路径复核（2026-08-05）
 
-- 在提交 `2034afb` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和 480p 导出均通过，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
+- 在提交 `2034afb` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，exit `0`；当前 APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。登录、项目、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和 480p 导出均通过，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
 - P-03 100 个有效样本 p50/p95/p99=`203/286/323ms`，p95 仍低于规格 `<300ms`，但相较上次 `129/145/149ms` 有明显波动；P-08 480p 导出 `1350ms`。证据仍为 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`，不升级为真机性能 PASS。
-- 用户确认当前电脑、飞牛和 redroid 均处于异地组网；5554 redroid `eth0` 表经 `172.27.0.1` 存在默认路由，但到 fnOS Tailscale `100.97.138.46` 的 `443/445/5667` 仍超时。异地组网不是阻断，当前待确认的是宿主转发/NAT或实际服务地址；未修改网络或远端配置。
+- 用户确认当前电脑、飞牛和 redroid 均处于异地组网；5554 redroid `eth0` 表经 `172.27.0.1` 存在默认路由，但到 fnOS Tailscale `{tailscale-ip}` 的 `443/445/5667` 仍超时。异地组网不是阻断，当前待确认的是宿主转发/NAT或实际服务地址；未修改网络或远端配置。
 
 ### V84 fnOS 外部端点身份只读识别（2026-08-05）
 
-- 只读检查 `100.97.138.46:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 显示 TLS subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。
+- 只读检查 `{tailscale-ip}:443` 返回 `302` 到 `:5667`，管理页标题为“飞牛 fnOS”；OpenSSL 显示 TLS subject/issuer 均为 `O=fnOS, CN=fnOS`，verify code `18`（self-signed）。
 - 该证据仅确认端点属于或伪装为 fnOS 管理服务，不等于授权 NAS 共享或可信 HTTPS；未使用 `-k` 作为验收证据，未读取管理数据，SMB 凭据和 CA 仍需用户提供。
 
 ### V83 Tailscale 外部端点可达性与授权边界预检（2026-08-05）
 
-- 对 Tailscale 在线对端 `100.97.138.46` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；该结果只说明网络可达，未确认节点是授权 NAS。
-- `net view \\100.97.138.46` 返回系统错误 `5 Access is denied`，当前 Windows 没有可用 SMB 会话/测试凭据；正常 `curl https://100.97.138.46/` 返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过证书校验。
+- 对 Tailscale 在线对端 `{tailscale-ip}` 做只读预检：TCP `445`/`443` 可达、`8080` 不可达；该结果只说明网络可达，未确认节点是授权 NAS。
+- `net view \\{tailscale-ip}` 返回系统错误 `5 Access is denied`，当前 Windows 没有可用 SMB 会话/测试凭据；正常 `curl https://{tailscale-ip}/` 返回 Schannel `SEC_E_UNTRUSTED_ROOT`，未使用 `-k` 绕过证书校验。
 - 未执行 SMB 文件读取、导入或真实 HTTPS 验收；授权凭据、可信 CA、实体设备、真实素材、弱网和真机性能仍保持外部阻断。
 
 ### V82 当前提交后 5554 受控链路刷新（2026-08-05）
 
-- 在当前提交 `e29fb29` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial 192.168.192.159:5554`，exit `0`；当前 debug APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
+- 在当前提交 `e29fb29` 后重跑 `scripts/redroid-native-https-v539.ps1 -Serial {lan-ip}:5554`，exit `0`；当前 debug APK SHA-256=`D75A1D46261834CD39F750E9C2CC12F1450574A8EDB0686ED0964DF7B7A998A0`。
 - 设备侧登录、项目创建、Photo Picker、上传 `202`、导入 `ready`、素材 UI、追加片段和导出均通过；P-03 `129/145/149ms`，P-08 480p 导出 `725ms`，ffprobe=`h264 / 854×480 / 30fps / 2s`，清理 10/10 全 True。
 - 证据等级保持 `CONTROLLED_HTTPS_REDROID_SUBSTITUTE`；5554/5556 是 redroid 容器，实体 Android/鸿蒙、可信 HTTPS/CA、授权 NAS/SMB、真实账号/素材、弱网、真机性能和 release keystore 仍为外部阻断。
 
@@ -186,7 +186,7 @@
 ### V73 当前提交与 APK 替代证据同步（2026-08-05）
 
 - 提交 `38d5fa7` 收口静态门禁和前端 lint；当前工作区跟踪文件已提交，仅保留 npm 缓存与 Markdownlint 原始日志未跟踪。
-- 当前 debug APK SHA-256 为 `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`，已在 `192.168.192.159:5554` 安装成功并启动 `com.newdocketcut.app/.MainActivity`；UI dump 可见登录/项目入口。
+- 当前 debug APK SHA-256 为 `F7F0CDEB27D554C3ECD19FDC3D509F52ADEC59B610CAF0157CF82846A4F2E245`，已在 `{lan-ip}:5554` 安装成功并启动 `com.newdocketcut.app/.MainActivity`；UI dump 可见登录/项目入口。
 - CodeGraph `196/3371/8278` 且 index up to date。该证据仅属于 redroid 替代运行，实体 Android/物理触控、可信 HTTPS、授权 NAS/大文件取消、真实账号素材、弱网和真机性能仍为外部阻断。
 
 ### V72 前端 lint 门禁收口（2026-08-05）
@@ -400,14 +400,14 @@
 
 ### V36 外部状态刷新与 5554 redroid 重验（2026-08-05）
 
-- SMB 445 与共享 `\\192.168.192.24\smb` 仍可达，`test_video.mp4` 保持 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`，FFprobe 仍为 H.264 1280x720/30fps、AAC、90s。
+- SMB 445 与共享 `\\{lan-ip}\smb` 仍可达，`test_video.mp4` 保持 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`，FFprobe 仍为 H.264 1280x720/30fps、AAC、90s。
 - 隔离 SMB 正常导入重新通过：健康检查、登录 HTTP 200、导入 HTTP 202、请求延迟 20ms、最终状态 `ready`，临时环境清理成功。
 - 5554 redroid 当日使用当前 web/dist 重建 APK、安装/启动、WebView、Firefox/X Browser 页面和 `admin/admin` 登录均通过；APK 4,281,390 bytes，SHA-256 `81ABD35705395E4FC3F5C58D4231DDC5227E8B79DE5BCACB7D287F98523C1132`，密码与临时环境清理均为 True。
 - 该刷新仍属于正常路径/替代证据，不关闭真实 NAS/取消/大文件性能、可信 HTTPS、实体设备、真实账号/素材、弱网和真机性能门禁；未执行 Git 写操作。
 
 ### V35 SMB 正常导入观测（2026-08-04）
 
-- 只读确认 `192.168.192.24:445` 与共享 `\\192.168.192.24\smb` 可达，采集 `test_video.mp4` 大小 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7` 和 FFprobe 信息。
+- 只读确认 `{lan-ip}:445` 与共享 `\\{lan-ip}\smb` 可达，采集 `test_video.mp4` 大小 `2,122,580` bytes、SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7` 和 FFprobe 信息。
 - 新增隔离脚本 `scripts/smb-acceptance-v539.ps1`：临时配置/数据目录启动受控服务，登录、创建项目、导入 SMB 源并轮询最终状态；密码仅从环境读取，finally 自动清理进程、配置和数据。
 - 首轮 PowerShell 参数集问题与 finally 返回值混入输出问题均按 RED→GREEN 修复；当前实测 PowerShell 解析通过，健康检查通过，登录 HTTP 200，导入 HTTP 202、延迟 51ms，最终状态 `ready`，结果为单一 JSON 文档。
 - 该结果仅记为 `SMB_NORMAL_IMPORT_OBSERVATION`，不关闭 NAS 身份/授权、阻塞 ReadFile/Stat 取消、大文件/队列性能、源变更、HTTPS、实体设备、真实账号/素材、弱网和真机性能门禁；两个 P1 仍未闭合，未执行 Git 写操作。
@@ -485,13 +485,13 @@
 - 所有 ADB 调用统一经过带显式超时的外部进程包装；受控 Go 服务改为编译 `server.exe` 后直接启动，finally 使用 `Kill($true)` 终止进程树，避免 `Start-Job/go run` 遗留。
 - 运行时密码经 ADB stdin 写入随机临时文件，`input text` 命令仅读取设备端文件名；输入完成后立即删除，密码不再作为 adb 命令参数。
 - 临时 CONFIG/DataDir/media_roots 清理改为 `-ErrorAction Stop`，输出 `redroid_cleanup_ok`；清理失败或目录残留返回非零退出码。
-- 契约 23/23、当前源码 PowerShell 7 下 `192.168.192.159:5554` 替代验收退出码 0 且 `redroid_cleanup_ok=True`；Go 全量、go vet、前端 43 files / 871 tests 通过。本次未提供运行时密码，不宣称登录通过；真实大文件/NAS 性能与实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
+- 契约 23/23、当前源码 PowerShell 7 下 `{lan-ip}:5554` 替代验收退出码 0 且 `redroid_cleanup_ok=True`；Go 全量、go vet、前端 43 files / 871 tests 通过。本次未提供运行时密码，不宣称登录通过；真实大文件/NAS 性能与实体设备/鸿蒙/HTTPS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
 
 ### V23 同 inode 内容基线与 redroid 隔离验收收口（2026-08-04）
 
 - 按 RED→GREEN 修复单文件/批量导入在同 inode、同大小且恢复 mtime 时可能绕过异步 staging 校验的问题：请求阶段在受控句柄上采集完整 ContentHash，后台 staging 复制后校验；relink 无请求基线时增加二次稳定性校验，并新增 3 项回归。
 - 正确性修复使 `P1-V539-IMPORT/PERF-1` 重新保留：完整 hash 仍发生在 HTTP 202 前，真实大文件/NAS 延迟、取消和后台队列语义尚未测量，不得写成性能 PASS。
-- redroid 脚本新增独立 `HealthUrl`、固定 ADB 5554、HTTP-only URL 校验、拒绝 userinfo/query/fragment/path，并以临时 CONFIG、DataDir、media_roots 隔离受控服务；契约 19/19，PowerShell 7 下 `192.168.192.159:5554` 替代验收退出码 0。本次未提供运行时密码，不宣称登录通过。
+- redroid 脚本新增独立 `HealthUrl`、固定 ADB 5554、HTTP-only URL 校验、拒绝 userinfo/query/fragment/path，并以临时 CONFIG、DataDir、media_roots 隔离受控服务；契约 19/19，PowerShell 7 下 `{lan-ip}:5554` 替代验收退出码 0。本次未提供运行时密码，不宣称登录通过。
 - Go 全量、go vet、前端 43 files / 867 tests、tsc/build 通过；真实手机/实体 Android/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
 
 ### V22 导出快照、relink 并发与同批导入去重收口（2026-08-04）
@@ -499,14 +499,14 @@
 - 导出后台在完整 hash/源规格复核后按 source 建立 `export-staging` 快照；复制过程校验完整 SHA-256，快照失败、源内容变化或导出取消均 fail-closed，快照清理在任务结束时执行，FFmpeg 只读取快照路径。
 - `ContentHashContext`、导出快照复制和 FFmpeg 任务共享取消上下文；relink 在互斥锁内重新匹配最新 source 规格，避免过期探测覆盖并发更新。
 - 批量导入按受控解析路径合并同批 in-flight source，整批结果写入响应后再统一调度后台任务，重复路径复用同一 pending source，避免快速候选删除临时 source 后返回失效 ID；新增 RED/GREEN 回归覆盖导出快照、取消、源变化、relink 并发和同批路径去重。
-- 新鲜门禁：Go 全量与 `go vet -tags test ./...`、前端 43 files / 864 tests、tsc、Vite build、浏览器契约 16/16、当前 dist Chromium 18/18、用户授权 redroid `192.168.192.159:5554` 最新 APK 运行时登录均通过；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 新鲜门禁：Go 全量与 `go vet -tags test ./...`、前端 43 files / 864 tests、tsc、Vite build、浏览器契约 16/16、当前 dist Chromium 18/18、用户授权 redroid `{lan-ip}:5554` 最新 APK 运行时登录均通过；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
 - 真实手机/实体 Android/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能仍为 `BLOCKED`；未执行 Git 写操作。
 
 ### V21 当前内部门禁收口与 5554 替代验收（2026-08-04）
 
 - 按 TDD 收口导入 `QuickHashFile` 受控句柄读取与 `quick_hash` 持久化、候选状态二次确认、引用计数删除、导出按源缓存完整 hash、relink CAS/锁内重取、前端 `exists` 刷新和异步导入测试清理；Go 全量与 `go vet -tags test ./...`、定向回归通过。
 - 当前前端 43 files / 864 tests、TypeScript、Vite build、浏览器契约 16/16、当前 dist Chromium 18/18（543 控件）通过；CodeGraph 186 files / 3,184 nodes / 8,148 edges，pending 0。
-- 用户授权使用 redroid `192.168.192.159:5554`：当前 dist → Capacitor copy → Gradle → APK 安装/启动 → WebView/Firefox/X Browser → `admin/admin` 登录后项目页均通过，脚本退出码 `0`；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
+- 用户授权使用 redroid `{lan-ip}:5554`：当前 dist → Capacitor copy → Gradle → APK 安装/启动 → WebView/Firefox/X Browser → `admin/admin` 登录后项目页均通过，脚本退出码 `0`；APK SHA-256 为 `27ADD238E9685076434783703FF5829CA27976D58BC1140EEA2FAFF9C39C4F06`。
 - 导入完整 ContentHash 已移至 HTTP 202 后后台 staging，`P1-V539-IMPORT/PERF-1` 已关闭；导出 hash→FFmpeg TOCTOU、同批相同路径去重策略和真实手机/实体设备/鸿蒙/HTTPS/NAS/账号/素材/弱网/真机性能门禁仍未闭合或 `BLOCKED`；未执行 Git 写操作。
 
 ### V20 文档问题修复（2026-08-04）
@@ -530,7 +530,7 @@
 ### V17 当前阶段脚本验收复核（2026-08-03）
 
 - 按 TDD 修复浏览器冒烟脚本的 Windows 受控服务生命周期：直接构建当前服务二进制、隔离本轮 Go 临时目录、等待精确子进程退出并安全重试临时目录清理；当前 dist Chromium 脚本 exit `0`，18/18 组、543 控件、失败/溢出均为 `0`，无孤儿服务进程或残留临时目录。
-- redroid 脚本主动执行 `adb connect 192.168.192.159:5554` 并确认 `get-state=device` 后继续；当前脚本 exit `0`，APK/WebView/Firefox/X Browser 仍仅为容器替代证据，运行时登录未执行。
+- redroid 脚本主动执行 `adb connect {lan-ip}:5554` 并确认 `get-state=device` 后继续；当前脚本 exit `0`，APK/WebView/Firefox/X Browser 仍仅为容器替代证据，运行时登录未执行。
 - 前端全量 43 files / 860 tests、TypeScript、当前 dist、压力 10/10、颜色校验和 13/13 脚本契约通过；真实 HTTPS、实体设备、鸿蒙、PWA 真机、NAS/弱网/账号/素材和真机性能仍 `BLOCKED`，同步完整 hash I/O P1 仍未闭合。本轮未执行 Git 写操作，结果仍须另一位独立审核 Agent 复核。
 
 ### V16 导入 hash 同步 I/O 风险登记（2026-08-03）
@@ -579,13 +579,13 @@
 
 ### V8 redroid 5554 外部替代检查（2026-08-02）
 
-- redroid `192.168.192.159:5554` 恢复可用；通过主机 `192.168.192.24:8080` 完成 ADB 连接、当前 debug APK 安装/启动、WebView 读取、Firefox/X Browser PWA 访问和运行时登录，受控脚本退出码为 `0`。
+- redroid `{lan-ip}:5554` 恢复可用；通过主机 `{lan-ip}:8080` 完成 ADB 连接、当前 debug APK 安装/启动、WebView 读取、Firefox/X Browser PWA 访问和运行时登录，受控脚本退出码为 `0`。
 - 新增 `scripts/redroid-smoke-v539.ps1`：服务健康检查、主机 TCP 探测、APK 指纹、WebView/UI、浏览器导航和登录后项目页均有条件等待与退出码；运行时密码不落盘、不输出。
 - 修复冒烟脚本的表单残留和键盘滚动坐标问题；该 P2 为测试脚本问题，已闭合，不是生产代码缺陷。redroid 仅为 Android 容器替代证据，实体 Android、鸿蒙、PWA 真机升级、真机性能、NAS/弱网/真实素材仍 BLOCKED。
 
 ### V7 新增 redroid 目标复核（2026-07-31）
 
-- 复核 `192.168.192.159:5554`：ICMP 可达，但 TCP 5554 不可建立；`adb connect` 明确返回目标主动拒绝，`adb devices -l` 为空，未执行 APK 安装或浏览器/WebView测试；Android/WebView 外部门禁继续 BLOCKED，本轮未执行 Git 写操作。
+- 复核 `{lan-ip}:5554`：ICMP 可达，但 TCP 5554 不可建立；`adb connect` 明确返回目标主动拒绝，`adb devices -l` 为空，未执行 APK 安装或浏览器/WebView测试；Android/WebView 外部门禁继续 BLOCKED，本轮未执行 Git 写操作。
 
 ### V6 外部验收复核（2026-07-30）
 
@@ -659,7 +659,7 @@ Go 并发测试：聚焦并发测试退出码 0；宽正则 `go test -tags test 
 
 #### 本机真实 Chromium 验收
 
-- 浏览器版本：149.0.7827.55（`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
+- 浏览器版本：149.0.7827.55（`D:\Users\{user}\AppData\Local\ms-playwright\chromium-1228\chrome-win64\chrome.exe`）
 - 三组视口：mobile-384-dpr1 / mobile-375-dpr3 / desktop-phone-1024
 - 六个 Tab：cut / move / props / ai / src / export
 - 控件总数：543（每视口 181）
@@ -1429,7 +1429,7 @@ CHANGELOG `[v5.32]` + AGENTS/CLAUDE V128 + 路线图 V67 + 主报告 `docs/revie
 
 **目标**：依据 `docs/review-v5.27-report.md` §9 登记的 4 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾；执行 annotated tag `v2.1`（v5.20 AI 计划异步任务化 + v5.21-v5.27 连续 7 轮 5 维度对抗审核加固，符合语义化版本 MINOR bump）；产出下一阶段功能规划 spec 草稿。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（主工作流）+ `C:\Users\huang\.claude\skills\spec-driven-development\SKILL.md`（下一阶段规划）
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`（主工作流）+ `C:\Users\{user}\.claude\skills\spec-driven-development\SKILL.md`（下一阶段规划）
 
 **任务提示词**：本轮会话用户指令（v5.28 任务规范）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.28-report.md` 汇总
@@ -1513,7 +1513,7 @@ v5.21-v5.27: 连续 7 轮 5 维度对抗审核 P2 收尾
 
 **目标**：依据 `docs/review-v5.26-report.md` §9 登记的 7 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾，并评估 tag v2.1 时机。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 **任务提示词**：本轮会话用户指令（v5.27 任务规范）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.27-report.md` 汇总
@@ -1587,7 +1587,7 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 **目标**：依据 `docs/review-v5.25-report.md` §3.4 登记的 8 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 **任务提示词**：本轮会话用户指令（v5.26 任务规范）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.26-report.md` 汇总
@@ -1646,7 +1646,7 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 **目标**：依据 `docs/review-v5.24-report.md` §7.1 登记的 28 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 **任务提示词**：本轮会话用户指令（v5.25 任务规范）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.25-report.md` 汇总
@@ -1730,7 +1730,7 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 **目标**：依据 `docs/review-v5.23-report.md` §7.1 登记的 ~18 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 **任务提示词**：本轮会话用户指令（`进入5.24 按照agent workflow，Use Skill: codex-engineering-workflows`）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.24-report.md` 汇总
@@ -1784,14 +1784,14 @@ login 200 / 创建项目 / POST ai-plans/generate 202 / GET status=generating 20
 
 **目标**：依据 `docs/review-v5.22-report.md` §7.1 登记的 8 项 P2 defer，使用 codex-engineering-workflows / code-review-bugfix 6 阶段工作流（确定范围 → 结构化审核 → 分级问题 → 系统化调试 → 回归修复 TDD RED→GREEN→REFACTOR → 重新审核）实施收尾。
 
-**工作流**：`C:\Users\huang\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
+**工作流**：`C:\Users\{user}\.agents\skills\codex-engineering-workflows\references\code-review-bugfix.md`
 
 **任务提示词**：本轮会话用户指令（`继续5.23，用agent-workflow 开发， Use Skill: codex-engineering-workflows`）
 **对抗审核报告**（5 维度）：见 `docs/review-v5.23-report.md` 汇总
 
 #### v5.22 P2 defer 8 项全部处理
 
-v5.22 主报告 §7.1 登记的 8 项 P2 defer 全部处理完毕（5 项就地修复 + 2 项评估跳过 + 1 项合并去重），详见 [AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) V116 条目。
+v5.22 主报告 §7.1 登记的 8 项 P2 defer 全部处理完毕（5 项就地修复 + 2 项评估跳过 + 1 项合并去重），详见 [AGENTS.md]({repo}/AGENTS.md) V116 条目。
 
 - **SEC-22-1（DBExecForTest 生产二进制泄漏）**：新建 `internal/store/store_test_helpers.go` 文件，使用 `//go:build test` build tag 隔离测试辅助方法，确保 `DBExecForTest`/`DBQueryRowForTest` 不编译进生产二进制 ✅
 - **P2-NEW-1（maxIterations 边界日志消息误导性）**：`internal/store/store.go` `CleanupOldAIPlans` 在 `iterationsUsed == maxIterations` 触发 WARN 日志前，先查 COUNT 确认是否真有剩余记录，避免 10000 条恰好删完时误导运维 ✅
@@ -1846,7 +1846,7 @@ v5.22 主报告 §7.1 登记的 8 项 P2 defer 全部处理完毕（5 项就地�
 
 #### v5.21 V113/V114 已闭合项验证（28 项 defer 全部处理）
 
-v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗留 = 28 项全部处理完毕（10 项 V113 处理 + 12 项 V114 处理 + 6 项在 V112 主提交时就地修复），详见 [AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) V113/V114 条目。
+v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗留 = 28 项全部处理完毕（10 项 V113 处理 + 12 项 V114 处理 + 6 项在 V112 主提交时就地修复），详见 [AGENTS.md]({repo}/AGENTS.md) V113/V114 条目。
 
 - **NEW-1（P1 遗留）路线图 README.md V42-V53 编号冲突修复**：历史段（v4.5-v5.6 持续审查）重命名为 `V4-42` ~ `V4-53` 并加「历史路线图（已归档）」标题 + 不冲突注释。跨文档引用扫描（`V4-4[2-9]|V4-5[0-3]` 全 `docs/` 目录）确认无遗漏历史引用，无断链 ✅
 - **NEW-3 AGENTS/CLAUDE V113 追加描述**：PERF-1 / SEC-21-1 / SEC-21-2 描述已追加至 V113 条目 ✅
@@ -1856,7 +1856,7 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 #### NEW-5 PERF-5 文档闭合
 
-- 新增 [docs/perf/abortcontroller-cpu-benchmark.md](file:///e:/Qin/ai/new_docket_cut/docs/perf/abortcontroller-cpu-benchmark.md) 记录 v5.20 setTimeout vs v5.21 AbortController CPU 占用对比
+- 新增 [docs/perf/abortcontroller-cpu-benchmark.md]({repo}/docs/perf/abortcontroller-cpu-benchmark.md) 记录 v5.20 setTimeout vs v5.21 AbortController CPU 占用对比
 - **量化分析方法论**：分 4 阶段对比（等待/触发 + 回调处理 + fetch 回调 + 总清理时间），理论分析 + Chrome DevTools Performance 实测方法论
 - **改善 ~666x**：unmount 到完全清理时间「最长 2000ms」→「< 3ms」，2000/3 ≈ 666.67
 - **行号引用全部准确**：EditorPage.tsx:91-92 / 1144-1146 / 1158-1161 / 1267-1270 全部验证
@@ -1921,14 +1921,14 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 #### 代码 P2 收尾（5 项）
 
-- **CORR-8 shutdown 跟踪 runAIPlanGeneration goroutine**（[internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）
+- **CORR-8 shutdown 跟踪 runAIPlanGeneration goroutine**（[internal/api/api.go]({repo}/internal/api/api.go)）
   - `server` 结构体新增 `aiPlanWg sync.WaitGroup`，专门跟踪 `runAIPlanGeneration` goroutine（与已有 `bgWG` 语义分离，后者用于导出 ffmpeg goroutine）
   - 新增 `goAIPlanGeneration` helper：`aiPlanWg.Add(1)` + `go func() { defer aiPlanWg.Done(); runAIPlanGeneration(...) }()`
   - `WaitBackgroundTimeout` 改为并行 wait `bgWG` + `aiPlanWg`（用 inner WaitGroup + 30s timer），确保进程关闭前 goroutine 完成或被 `shutdownCtx` 取消
   - `runAIPlanGeneration` 在 LLM 调用后检查 `s.shutdownCtx.Err()`：若进程已关闭则跳过 `UpdateAIPlanResult` 写入（避免在已关闭的 DB 上写导致 panic）；用 `shutdownCtx` 而非 `ctx`（jobContext 自身 90s 超时不应误触发跳过）
   - 配套测试：`TestShutdownWaitsForAIPlanGoroutine`（验证 WaitBackgroundTimeout 阻塞 ≥ 250ms）+ `TestShutdownCtxCancelSkipsDBWrite`（验证 shutdownCtx 取消后 plan 保持 'generating'）
 
-- **SEC-4 + PERF-3 ai_plans 表清理机制**（[internal/store/store.go](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go) + [internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go) + [cmd/server/main.go](file:///e:/Qin/ai/new_docket_cut/cmd/server/main.go)）
+- **SEC-4 + PERF-3 ai_plans 表清理机制**（[internal/store/store.go]({repo}/internal/store/store.go) + [internal/api/api.go]({repo}/internal/api/api.go) + [cmd/server/main.go]({repo}/cmd/server/main.go)）
   - store 层新增 `CleanupOldAIPlans(keepDays)` 方法：删除 `applied/rejected/failed` 终态且 `created_at < now-keepDays` 的记录，分批 `LIMIT 100` 子查询循环至 affected=0，避免单次大事务锁表
   - 新增复合索引 `idx_ai_plans_status_created(status, created_at)`：同时加速 `CountActiveGeneratingPlans`（WHERE status='generating'）与 `CleanupOldAIPlans`（WHERE status IN(...) AND created_at < ?）
   - 新增 `DBExecForTest` 测试辅助方法：导出 `store.db.Exec` 供 api 包测试修改 `created_at` 字段，避免暴露 db 字段
@@ -1936,18 +1936,18 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
   - main.go 启动期 `RecoverStaleGeneratingPlans` 之后调用一次 `CleanupOldAIPlans(7)`
   - 配套测试：store 层 3 个（`TestCleanupOldAIPlansDeletesOldTerminalStates` / `TestCleanupOldAIPlansBatchesAt100` / `TestCleanupOldAIPlansKeepsRecent`）+ API 层 4 个（端到端 / unauth 401 / 自定义 keep_days / pending 保留）
 
-- **SEC-6 getAIPlanStatusHandler 调用 refreshSessionLock**（[internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）
+- **SEC-6 getAIPlanStatusHandler 调用 refreshSessionLock**（[internal/api/api.go]({repo}/internal/api/api.go)）
   - `getAIPlanStatusHandler` 在 `planBelongsToUser` 校验后调用 `s.refreshSessionLock(c, pid)`，与 `listClips` 轮询场景惯例对齐
   - 避免用户长时间轮询 AI 计划生成进度期间 session lock 过期，被另一端踢下线导致轮询 401
   - 配套回归测试：`TestGetAIPlanStatusRefreshesSessionLock` + `TestGetAIPlanLightweightStatusRefreshesSessionLock`（用 fakeSessionLocker 计数 Refresh 调用次数）
 
-- **PERF-4 轻量状态轮询端点**（[internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go) + [web/src/api.ts](file:///e:/Qin/ai/new_docket_cut/web/src/api.ts) + [web/src/EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx)）
+- **PERF-4 轻量状态轮询端点**（[internal/api/api.go]({repo}/internal/api/api.go) + [web/src/api.ts]({repo}/web/src/api.ts) + [web/src/EditorPage.tsx]({repo}/web/src/EditorPage.tsx)）
   - 后端新增 `GET /api/projects/:id/ai-plans/:planId/status` 端点（`getAIPlanLightweightStatusHandler`）：仅返回 `{ status, last_error? }`，不含 `plan_json`（< 100 字节），设 `Cache-Control: no-store`；保留原端点不变以兼容 v5.20 客户端
   - 前端 `api.ts` 新增 `getAIPlanLightweightStatus(pid, planId, signal?)` + `AIPlanLightweightStatus` 接口，支持传入 `AbortSignal`
   - 前端 `EditorPage.tsx` 轮询改用轻量端点；完成时（status=pending/failed/applied/rejected）再调原 `getAIPlanStatus` 获取完整 `plan_json` 一次
   - 配套测试：后端 3 个（`TestGetAIPlanStatusLightweightEndpoint` / Unauth / NotFound）+ 前端 mock 改造（轮询断言改用 `mockGetAIPlanLightweightStatus`）
 
-- **PERF-7 AbortController 改造轮询 setTimeout**（[web/src/EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx)）
+- **PERF-7 AbortController 改造轮询 setTimeout**（[web/src/EditorPage.tsx]({repo}/web/src/EditorPage.tsx)）
   - 新增 `aiPlanAbortRef`：`useRef<AbortController | null>(null)`
   - 轮询 setTimeout 改用 `AbortController` + `signal.aborted` 检查：sleep 用 `abortCtrl.signal.addEventListener("abort", ...)` 包装，unmount 或重新点击「生成」时立即 `abort()` 而非等当前 2s sleep 完成
   - unmount useEffect 中调用 `aiPlanAbortRef.current.abort()` 释放资源；与 `aiMountedRef` / `aiPlanPollId` 形成三重保护
@@ -1955,13 +1955,13 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 #### 测试覆盖补全（10 项）
 
-- **TC-3**：`TestExportRetryCountIncrementOnRetry` 改造为端到端（[internal/api/export_cancel_v515_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/export_cancel_v515_test.go)）—— 通过 `Deps.RunExportFn` 注入会失败 2 次后成功的 ffmpeg mock，验证 `retry_count` 真实递增
-- **TC-4**：`TestGenerateSendcmdFilesOutTimeClamp`（[internal/media/export_keyframe_test.go](file:///e:/Qin/ai/new_docket_cut/internal/media/export_keyframe_test.go)）—— 构造 `dur0 < float64(totalFrames)/fps` 场景，验证 `if outTime > dur0 { outTime = dur0 }` 截断分支
-- **TC-5**：`轮询超过 2min → 显示「AI 计划生成超时，可重试」`（[web/src/EditorPage.test.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx)）—— 用 `useFakeTimers` 推进 121s 验证超时分支
+- **TC-3**：`TestExportRetryCountIncrementOnRetry` 改造为端到端（[internal/api/export_cancel_v515_test.go]({repo}/internal/api/export_cancel_v515_test.go)）—— 通过 `Deps.RunExportFn` 注入会失败 2 次后成功的 ffmpeg mock，验证 `retry_count` 真实递增
+- **TC-4**：`TestGenerateSendcmdFilesOutTimeClamp`（[internal/media/export_keyframe_test.go]({repo}/internal/media/export_keyframe_test.go)）—— 构造 `dur0 < float64(totalFrames)/fps` 场景，验证 `if outTime > dur0 { outTime = dur0 }` 截断分支
+- **TC-5**：`轮询超过 2min → 显示「AI 计划生成超时，可重试」`（[web/src/EditorPage.test.tsx]({repo}/web/src/EditorPage.test.tsx)）—— 用 `useFakeTimers` 推进 121s 验证超时分支
 - **TC-6**：`TestGenerateAIPlanPolling` 强断言改造——`toBeGreaterThanOrEqual(1)` 改为 `toHaveBeenCalledTimes(1)`
 - **TC-7**：`TestGenerateAIPlan` 等测试——`if g.StatusCode == 200` 改为 `if g.StatusCode != http.StatusOK { t.Fatalf(...) }` 避免静默跳过
-- **TC-8**：`TestRecoverStaleGeneratingPlansOnStartup`（[internal/api/ai_plan_recovery_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_recovery_test.go)）—— 预置 generating 记录后启动 server，验证 GET 端点返回 failed + last_error 含「程序异常中断」
-- **TC-9**：`TestGenerateAIPlanMarshalFailure`（[internal/api/ai_plan_async_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go)）—— 注入会 panic 的 marshalFn（用 `math.NaN()` 触发 `json.Marshal` 失败），验证 status='failed' + last_error 含「marshal」
+- **TC-8**：`TestRecoverStaleGeneratingPlansOnStartup`（[internal/api/ai_plan_recovery_test.go]({repo}/internal/api/ai_plan_recovery_test.go)）—— 预置 generating 记录后启动 server，验证 GET 端点返回 failed + last_error 含「程序异常中断」
+- **TC-9**：`TestGenerateAIPlanMarshalFailure`（[internal/api/ai_plan_async_test.go]({repo}/internal/api/ai_plan_async_test.go)）—— 注入会 panic 的 marshalFn（用 `math.NaN()` 触发 `json.Marshal` 失败），验证 status='failed' + last_error 含「marshal」
 - **TC-10**：`TestGetAIPlanStatusUnauth`——不调 /login 直接 GET，断言 401
 - **TC-11**：扩展 `TestGenerateAIPlanReturns202Immediately`——末尾追加轮询 GET 验证 final status='pending'
 - **TC-12**：加强 unmount 防泄漏测试——配合 TC-6 修复，先 `toHaveBeenCalledTimes(1)`，unmount 后再 `toHaveBeenCalledTimes(1)` 验证未增加
@@ -2033,25 +2033,25 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 #### 异步任务化实现要点
 
-- **后端 store 层**（[internal/store/store.go](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go)）
+- **后端 store 层**（[internal/store/store.go]({repo}/internal/store/store.go)）
   - 新增 `CreateAIPlanWithStatus` 方法：预创建 `status='generating'` 记录并返回 plan ID
   - 新增 `UpdateAIPlanResult` 方法：goroutine 完成后写入 `plan_json` + 状态置 `pending`，失败时置 `failed` + `last_error`
   - 新增 `RecoverStaleGeneratingPlans` 方法：启动期将残留 `generating` 记录升级为 `failed` + `last_error='程序异常中断，请重试'`，防进程崩溃后状态卡死
   - 新增 `CountActiveGeneratingPlans` 方法（对抗审核 PERF-2 修复）：用于 `generateAIPlanHandler` 检查项目内是否已有 LLM 调用在进行中，避免用户连续点击触发多个并发 LLM 请求消耗配额
-- **后端 API 层**（[internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）
+- **后端 API 层**（[internal/api/api.go]({repo}/internal/api/api.go)）
   - `generateAIPlanHandler` 改为：预创建 DB 记录 → 立即返回 `202 + { id, status: 'generating' }` → 后台 goroutine 调 LLM 写入结果；预检 `CountActiveGeneratingPlans > 0` 时返回 `409 Conflict`（PERF-2）
   - 新增 `getAIPlanStatusHandler` + 路由 `GET /api/projects/:id/ai-plans/:planId`：返回 `{ id, status, plan_json?, last_error? }`；响应头设置 `Cache-Control: no-store` 防轮询缓存（PERF-1）
   - goroutine 内 `defer recover()` panic 兜底 + `log.Printf` 日志（handler 内方使用 `logInternalError`），终态写入 `UpdateAIPlanResult`；LLM 错误消息截断至 500 字符（SEC-2）；`jobContext(90s)` 派生自 `shutdownCtx`，进程关闭时取消避免悬挂
   - `applyAIPlanHandler` / `rejectAIPlanHandler` 新增 `generating` 状态守卫，返回 `409 Conflict`，避免 LLM goroutine 仍可能写入结果时状态机错乱（CORR-7 / CORR-12）
-- **启动期恢复**（[cmd/server/main.go](file:///e:/Qin/ai/new_docket_cut/cmd/server/main.go)）：在 `RecoverStaleStatus` 之后调用 `RecoverStaleGeneratingPlans`，确保崩溃残留的 `generating` 记录被升级为 `failed`
-- **前端 API 层**（[web/src/api.ts](file:///e:/Qin/ai/new_docket_cut/web/src/api.ts)）：`AIPlan` 接口扩展 `status: 'generating' | 'pending' | 'failed' | 'applied' | 'rejected'` + `last_error?`；新增 `getAIPlanStatus(projectId, planId)` 函数
-- **前端 UI 层**（[web/src/EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx)）：`handleGenerateAIPlan` 改为 POST + 2s 间隔轮询 `getAIPlanStatus`，**2min 整体超时**（LLM 实测 65s + 容错）；`aiMountedRef` 防 unmount 后 setState，`aiPlanPollId` ref 防多次点击时旧轮询覆盖新结果；按钮显示「生成中...」+ 失败展示「重试」
+- **启动期恢复**（[cmd/server/main.go]({repo}/cmd/server/main.go)）：在 `RecoverStaleStatus` 之后调用 `RecoverStaleGeneratingPlans`，确保崩溃残留的 `generating` 记录被升级为 `failed`
+- **前端 API 层**（[web/src/api.ts]({repo}/web/src/api.ts)）：`AIPlan` 接口扩展 `status: 'generating' | 'pending' | 'failed' | 'applied' | 'rejected'` + `last_error?`；新增 `getAIPlanStatus(projectId, planId)` 函数
+- **前端 UI 层**（[web/src/EditorPage.tsx]({repo}/web/src/EditorPage.tsx)）：`handleGenerateAIPlan` 改为 POST + 2s 间隔轮询 `getAIPlanStatus`，**2min 整体超时**（LLM 实测 65s + 容错）；`aiMountedRef` 防 unmount 后 setState，`aiPlanPollId` ref 防多次点击时旧轮询覆盖新结果；按钮显示「生成中...」+ 失败展示「重试」
 
 #### 对抗审核 P0 / P1 修复明细
 
 **P0**（5 个维度独立标记同一根因）：
 
-- **CORR-1 / SEC-1 / PERF-6 / TC-1 / DRIFT-1**：`runAIPlanGeneration` 缺失 `defer recover()`，CHANGELOG 误称已实现 → 已补 `defer func() { if r := recover(); r != nil { ... UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r)) } }()`（[api.go:5934-5941](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）；配套回归测试 `TestGenerateAIPlanPanicRecovers`
+- **CORR-1 / SEC-1 / PERF-6 / TC-1 / DRIFT-1**：`runAIPlanGeneration` 缺失 `defer recover()`，CHANGELOG 误称已实现 → 已补 `defer func() { if r := recover(); r != nil { ... UpdateAIPlanResult(planID, "", "failed", fmt.Sprintf("internal panic: %v", r)) } }()`（[api.go:5934-5941]({repo}/internal/api/api.go)）；配套回归测试 `TestGenerateAIPlanPanicRecovers`
 
 **P1**（代码侧均已就地修复 + 配套回归测试）：
 
@@ -2067,8 +2067,8 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 #### 测试补全（v5.19 P2 defer 项）
 
-- **P2-TC-11**：v5.15.1 retry_count 短路路径回归测试（[internal/api/export_cancel_v515_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/export_cancel_v515_test.go)）—— 覆盖 `retry_count > 0` 时取消不再触发 `RunWithRetry` 重启 ffmpeg 的短路逻辑
-- **P2-TC-5**：关键帧 sendcmd 截断测试（[internal/media/export_keyframe_test.go](file:///e:/Qin/ai/new_docket_cut/internal/media/export_keyframe_test.go)）—— 覆盖 `totalFrames > 200000` 时 sendcmd 文件分块写入的截断防御
+- **P2-TC-11**：v5.15.1 retry_count 短路路径回归测试（[internal/api/export_cancel_v515_test.go]({repo}/internal/api/export_cancel_v515_test.go)）—— 覆盖 `retry_count > 0` 时取消不再触发 `RunWithRetry` 重启 ffmpeg 的短路逻辑
+- **P2-TC-5**：关键帧 sendcmd 截断测试（[internal/media/export_keyframe_test.go]({repo}/internal/media/export_keyframe_test.go)）—— 覆盖 `totalFrames > 200000` 时 sendcmd 文件分块写入的截断防御
 
 #### 测试统计
 
@@ -2118,12 +2118,12 @@ v5.21 主报告 §7.1 登记的 22 项 defer + 5 项测试缺口 + 1 项 P1 遗�
 
 **P1**（均就地修复 + 配套回归测试）：
 
-- **P1-1 正确性**：`cancelExportByID` 的 `close(ch)` 在 `exportMu.Unlock()` 之后执行，两个并发调用（auto-cancel + user cancel）可能同时进入 select-default 分支触发 `close of closed channel` panic。修复：将 `close(ch)` 移入 `exportMu` 锁内（[api.go:1598-1624](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go)）。回归测试 `TestExportCancelConcurrentNoPanic`（100 goroutine 并发调用）
-- **P1-2 安全+性能**：PWA `CACHE_NAME` 漂移 13 版本（v5.6-pwa-20260711 vs v5.19），Service Worker 不触发 activate 清理旧缓存，旧 SW 缓存的 JS 可能调用新后端 API 失败。修复：[sw.js:14](file:///e:/Qin/ai/new_docket_cut/web/public/sw.js) 改为 `v5.19-pwa-20260720`；旧测试 `v5.6 P1-SW-1` 硬编码 v5.6 前缀导致漂移未被发现，更新为允许版本列表 + 排除远古版本
+- **P1-1 正确性**：`cancelExportByID` 的 `close(ch)` 在 `exportMu.Unlock()` 之后执行，两个并发调用（auto-cancel + user cancel）可能同时进入 select-default 分支触发 `close of closed channel` panic。修复：将 `close(ch)` 移入 `exportMu` 锁内（[api.go:1598-1624]({repo}/internal/api/api.go)）。回归测试 `TestExportCancelConcurrentNoPanic`（100 goroutine 并发调用）
+- **P1-2 安全+性能**：PWA `CACHE_NAME` 漂移 13 版本（v5.6-pwa-20260711 vs v5.19），Service Worker 不触发 activate 清理旧缓存，旧 SW 缓存的 JS 可能调用新后端 API 失败。修复：[sw.js:14]({repo}/web/public/sw.js) 改为 `v5.19-pwa-20260720`；旧测试 `v5.6 P1-SW-1` 硬编码 v5.6 前缀导致漂移未被发现，更新为允许版本列表 + 排除远古版本
 
 **P2 就地修复**（5 项）：
 
-- **P2-S-3 安全**：`cancelExportHandler` 缩进异常（[api.go:1838-1842](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go) 多一层 tab）
+- **P2-S-3 安全**：`cancelExportHandler` 缩进异常（[api.go:1838-1842]({repo}/internal/api/api.go) 多一层 tab）
 - **P2-TC-1 测试覆盖**：`clipDurationSec(FrameFPS=0/-1)` 边界回退测试 `TestClipDurationSecZeroFPSFallback`
 - **P2-TC-3 测试覆盖**：`TopTransforms n=0/n=-1` 边界防御 + 测试 `TestTopTransformsZeroAndNegative`（n=-1 旧实现会触发 makeslice panic）
 - **P2-TC-7 测试覆盖**：`ActionSummaryPanel.test.tsx` 加 `toHaveBeenCalledTimes(1)` 强断言，锁定 `getActionSummary` 失败时 `getAdoptionRate`/`getActionTimeline` 仍独立调用

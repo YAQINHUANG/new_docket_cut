@@ -155,13 +155,13 @@ describe("Service Worker 路由策略（对抗性审核 P0-4）", () => {
   });
 });
 
-describe("Service Worker 缓存行为（v5.39）", () => {
+describe("Service Worker 缓存行为", () => {
   it("网络失败且旧缓存先创建时仍优先返回当前版本首页", async () => {
     const caches = createCacheStorage();
     const request = new Request("https://app.test/");
     const oldCache = await caches.open("v5.36-pwa-20260727");
     await oldCache.put(request, new Response("old-home"));
-    const currentCache = await caches.open("v5.39-pwa-20260727");
+    const currentCache = await caches.open("v5.41-pwa-20261129");
     await currentCache.put(request, new Response("current-home"));
     const listeners = loadServiceWorker(caches, vi.fn().mockRejectedValue(new Error("offline")));
 
@@ -177,7 +177,7 @@ describe("Service Worker 缓存行为（v5.39）", () => {
     await v510.put(request, new Response("v5.10-home"));
     const v59 = await caches.open("v5.9-pwa-20240101");
     await v59.put(request, new Response("v5.9-home"));
-    await caches.open("v5.39-pwa-20260727");
+    await caches.open("v5.41-pwa-20261129");
     const listeners = loadServiceWorker(caches, vi.fn().mockRejectedValue(new Error("offline")));
 
     const response = await dispatchFetch(listeners, request.url);
@@ -203,7 +203,7 @@ describe("Service Worker P2 打磨项（切片44）", () => {
 
   it("P2-2: CacheFirst catch 块无 if (cached) 死代码", () => {
     // 定位 CacheFirst 区段（STATIC_ASSET_RE.test 到 index.html NetworkFirst 之间）
-    const cacheFirstStart = swSource.indexOf("STATIC_ASSET_RE.test");
+    const cacheFirstStart = swSource.indexOf("// 静态资源（带哈希文件名）：CacheFirst");
     expect(cacheFirstStart).toBeGreaterThan(-1);
     const cacheFirstEnd = swSource.indexOf("// index.html", cacheFirstStart);
     expect(cacheFirstEnd).toBeGreaterThan(cacheFirstStart);
@@ -221,7 +221,7 @@ describe("Service Worker P2 打磨项（切片44）", () => {
 
   it("v5.19 P1-2: CACHE_NAME 精确等于当前产品版本", () => {
     expect(swSource).toMatch(
-      /const CACHE_NAME\s*=\s*['"]v5\.39-pwa-20260727['"]/,
+      /const CACHE_NAME\s*=\s*['"]v5\.41-pwa-20261129['"]/,
     );
   });
 });

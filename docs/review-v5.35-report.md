@@ -98,7 +98,7 @@ v5.33 完成深色模式 + 无障碍增强，5 维度对抗审核登记 7 项 P2
 ### 3.1 测试环境
 
 - Docker 容器：`new_docket_cut-app-1` 运行中，端口 8080
-- 浏览器：Playwright + 本地 Chromium（`D:\Users\huang\AppData\Local\ms-playwright\chromium-1228`）
+- 浏览器：Playwright + 本地 Chromium（`D:\Users\{user}\AppData\Local\ms-playwright\chromium-1228`）
 - 测试脚本：`web/scripts/browser-smoke-v535.mjs`
 - 测试结果：`docs/test-results-browser-v535/report-v535.json` + 14 张截图
 

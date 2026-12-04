@@ -263,7 +263,7 @@ func TestStorageCleanupRejectsTargetGBOverflow(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// target_gb = 1<<20 + 1 = 1048577 GB，超过 1EB 上界
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"target_gb":1048577}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true,"target_gb":1048577}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestStorageCleanupAcceptsValidTargetGB(t *testing.T) {
 	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
 
 	// target_gb = 50，合理值
-	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"target_gb":50}`))
+	resp, err := client.Post(apiURL("/storage/cleanup"), "application/json", strings.NewReader(`{"confirm":true,"target_gb":50}`))
 	if err != nil {
 		t.Fatalf("POST /storage/cleanup error: %v", err)
 	}

@@ -1,0 +1,13 @@
+Copied two previously imported synthetic projects into the isolated runner
+{"kind":"range-anchor","load":"idle","ident":1,"frame":150,"ms":780.7,"last":{"ident":1,"frame":150,"levels":[0,255,255,0,255,0,0,255,0,0,255,0,0]},"note":1,"latest":"6.016999677429035","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":1,"frame":477,"ms":1123.4,"last":{"ident":1,"frame":477,"levels":[255,0,255,255,255,0,255,255,255,0,255,0,0]},"note":1,"latest":"19.096999621166656","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":2,"frame":385,"ms":1335.7,"last":{"ident":2,"frame":385,"levels":[255,0,0,0,0,0,0,255,255,0,0,255,0]},"note":1,"latest":"39.41699986497029","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":3,"frame":100,"ms":2071.6,"last":{"ident":3,"frame":100,"levels":[0,0,255,0,0,255,255,0,0,0,255,255,2]},"note":1,"latest":"52.01699873972274","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":3,"frame":150,"ms":1335.3,"last":{"ident":3,"frame":150,"levels":[0,255,255,0,255,0,0,255,0,0,255,255,0]},"note":1,"latest":"54.01700249054792","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":2,"frame":480,"ms":1396.5,"last":{"ident":2,"frame":480,"levels":[0,0,0,0,0,255,255,255,255,0,0,255,0]},"note":1,"latest":"43.21700024005281","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":3,"frame":80,"ms":1526.6,"last":{"ident":3,"frame":80,"levels":[0,0,0,0,255,0,255,0,0,0,255,255,2]},"note":1,"latest":"51.216998364640226","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":3,"frame":275,"ms":801.3,"last":{"ident":3,"frame":275,"levels":[255,255,0,0,255,0,0,0,255,0,255,255,0]},"note":1,"latest":"59.01699836464022","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":1,"frame":597,"ms":871,"last":{"ident":1,"frame":597,"levels":[255,0,255,0,255,0,255,0,0,255,255,0,0]},"note":1,"latest":"23.897000465102323","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":2,"frame":125,"ms":513.9,"last":{"ident":2,"frame":125,"levels":[255,0,255,255,255,255,255,0,0,0,0,255,0]},"note":1,"latest":"29.01366713176899","job":"cancelled"}
+{"kind":"range-anchor","load":"idle","ident":2,"frame":99,"ms":1741.3,"last":{"ident":2,"frame":99,"levels":[255,255,0,0,0,255,255,0,0,0,0,255,0]},"note":1,"latest":"27.976999002280508","job":"cancelled"}
+{"kind":"range-gesture","load":"idle","ident":1,"frame":550,"ms":1234.2,"last":{"ident":1,"frame":550,"levels":[0,255,255,0,0,255,0,0,0,255,255,0,0]},"note":1,"latest":"22.01033233561384","job":"cancelled"}

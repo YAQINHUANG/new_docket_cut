@@ -1,6 +1,6 @@
 # Agent 任务：new_docket_cut v5.28 — v5.27 收尾 P2 闭合 + tag v2.1 执行 + 下一阶段功能规划 + 真机测试
 
-工作区：`E:\Qin\ai\new_docket_cut`
+工作区：`{repo}`
 语言：中文注释 / 中文用户文案 / 中文 commit message
 **agent-workflow**：`codex-engineering-workflows` → **`code-review-bugfix`** 6 阶段 + `spec-driven-development`（下一阶段规划）
 Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `composer-2.5-fast`。
@@ -9,10 +9,10 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；失败回退 `compose
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
-3. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`
-4. `C:\Users\huang\.claude\skills\spec-driven-development\SKILL.md`（下一阶段规划用）
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/code-review-bugfix.md`
+3. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`
+4. `C:\Users\{user}\.claude\skills\spec-driven-development\SKILL.md`（下一阶段规划用）
 5. 方法论清单：`docs/superpowers/audit-checklist.md`
 6. 基线：`AGENTS.md` V120 / `CHANGELOG.md` `[v5.27]` / v5.27 五份分维度对抗审核报告
 7. v5.27 主报告：`docs/review-v5.27-report.md`（§6 tag v2.1 评估结论：**推荐 tag v2.1**；§9 v5.28 待办 4 项 P2）

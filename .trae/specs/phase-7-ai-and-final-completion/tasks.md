@@ -320,7 +320,7 @@
   - 通过 4 个 search subagent 并行测试 39 个 API 端点全通过（14 读+19 写+5 AI+1 安全），覆盖所有 P0+P1+L-05/L-06/L-07 功能。
 
 - [ ] **Step 3：手机浏览器真机测试**（待用户参与）
-  - 通过 Tailscale 访问 `http://100.126.76.54:8080`。
+  - 通过 Tailscale 访问 `http://{tailscale-ip}:8080`。
   - 触摸交互测试（双指缩放/长按拖动/修剪手柄/磁吸反馈）。
   - 性能感知测试（播放流畅性/滚动响应/导出耗时）。
   - 弱网模拟工具：电脑端用 Chrome DevTools Network 面板的 Custom throttling 预设（10-30Mbps 上行 + 500ms 延迟）；容器间测试用 docker compose 网络层 `tc qdisc` 限速。

@@ -116,7 +116,7 @@
 
 ### 3.1 V5.23-DOC-1（P1）— CLAUDE.md 测试命令未同步 SEC-22-1 改动
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\CLAUDE.md:155-160`
+- **代码位置**：`{repo}\CLAUDE.md:155-160`
 - **事实**：
   - `AGENTS.md:155` 已更新为 `go test -tags test ./... -short  # Go 全量测试（v5.23 SEC-22-1: 需 -tags test 激活 store_test_helpers.go）`
   - `AGENTS.md:161` 已追加 `> v5.23 SEC-22-1: \`go test\` 必须加 \`-tags test\`，否则 \`store_test_helpers.go\`（DBExecForTest/DBQueryRowForTest）不会编译，api 包测试会报 undefined。`
@@ -139,7 +139,7 @@
 
 ### 3.2 V5.23-DOC-2（P1）— PERF-5-DOC-1 修订后 §4.1 仍引用 ~666x 和「最长 2s」
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md:122`（§4.1 结论段）+ `:112`（§3.4 实测限制，软不一致）
+- **代码位置**：`{repo}\docs\perf\abortcontroller-cpu-benchmark.md:122`（§4.1 结论段）+ `:112`（§3.4 实测限制，软不一致）
 - **事实**：
   - v5.23 PERF-5-DOC-1 将 §2.3 对比表（行 66）「unmount 到完全清理时间」单元格从 `最长 2000ms` 修订为 `最长 2000ms + 50-200ms fetch 回调（≈ 2200ms）`，改善倍数从 `~666x` 改为 `~733x`。
   - §4.1 结论段（行 122）仍为：`v5.21 PERF-7 改造将 unmount 后的清理时间从「最长 2s」缩短到「< 3ms」，**改善 ~666x**。主要收益：` — 未同步修订。
@@ -160,7 +160,7 @@
 
 ### 3.3 V5.23-DOC-3（P2）— CHANGELOG.md 缺 [v5.23] 条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\CHANGELOG.md:5`
+- **代码位置**：`{repo}\CHANGELOG.md:5`
 - **事实**：`CHANGELOG.md` 最新条目为 `## [v5.22] - 2026-07-21`（行 5），无 `## [v5.23]` 条目。
 - **影响**：v5.23 改动（SEC-22-1 / P2-NEW-1 / P2-NEW-2 / PERF-TEST-1 / P2-TC-22-1 / P2-TC-22-2 / PERF-5-DOC-1 / V5.22-FLAKY-1 / AGENTS 测试命令更新）未在 CHANGELOG 留痕。
 - **备注**：任务说明明确指出「v5.23 阶段 6 才同步，本阶段审核时可能缺失，登记为待办」，故本阶段缺失属预期。
@@ -173,7 +173,7 @@
 
 ### 3.4 V5.23-DOC-4（P2）— docs/superpowers/plans/README.md 缺 V55 v5.23 路线图条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\docs\superpowers\plans\README.md:8`
+- **代码位置**：`{repo}\docs\superpowers\plans\README.md:8`
 - **事实**：路线图修订历史最新条目为 `V54 (2026-07-21): v5.22 ...`（行 8），无 V55 v5.23 条目。
 - **影响**：v5.23 改动未在路线图留痕。
 - **备注**：任务说明明确指出「v5.23 阶段 6 才同步，本阶段审核时可能缺失，登记为待办」，故本阶段缺失属预期。
@@ -197,7 +197,7 @@
 
 ### 3.5 V5.23-DOC-5（P2）— web/public/sw.js CACHE_NAME 未升级为 v5.23（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\web\public\sw.js:14` + `e:\Qin\ai\new_docket_cut\web\src\pwa.test.ts:108`
+- **代码位置**：`{repo}\web\public\sw.js:14` + `{repo}\web\src\pwa.test.ts:108`
 - **事实**：
   - `sw.js:14` 仍为 `const CACHE_NAME = 'v5.22-pwa-20260721';`，未升级为 `v5.23-pwa-`。
   - `pwa.test.ts:108` `allowedPrefixes` 数组首位仍为 `"v5.22-pwa-"`，未追加 `"v5.23-pwa-"`。
@@ -215,7 +215,7 @@
 
 ### 3.6 V5.23-DOC-6（P2）— AGENTS.md / CLAUDE.md 缺 V116 v5.23 修订历史条目（阶段 6 同步待办）
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\AGENTS.md:94`（V115 是最新条目）+ `e:\Qin\ai\new_docket_cut\CLAUDE.md:110`（V115 是最新条目）
+- **代码位置**：`{repo}\AGENTS.md:94`（V115 是最新条目）+ `{repo}\CLAUDE.md:110`（V115 是最新条目）
 - **事实**：
   - `AGENTS.md` 修订历史最新条目为 `V115 (2026-07-21): v5.22 ...`（行 94），无 V116 v5.23 条目。
   - `CLAUDE.md` 修订历史最新条目为 `V115 (2026-07-21): v5.22 ...`（行 110），无 V116 v5.23 条目。
@@ -227,7 +227,7 @@
 
 ### 3.7 V5.23-DOC-7（P2）— V5.22-V113-1 P2 遗留项未在 v5.23 处理
 
-- **代码位置**：`e:\Qin\ai\new_docket_cut\AGENTS.md:92`（V113 条目）+ `e:\Qin\ai\new_docket_cut\docs\review-v5.22-adversarial-docs-ui-drift.md:16`
+- **代码位置**：`{repo}\AGENTS.md:92`（V113 条目）+ `{repo}\docs\review-v5.22-adversarial-docs-ui-drift.md:16`
 - **事实**：
   - v5.22 文档/UI 一致性维度报告登记 `V5.22-V113-1` P2：「V113 描述 commit 归属歧义：`70bc2db` 实为 V112 主提交，V113 描述中列出容易让人误解为 V113 包含该 commit」。
   - v5.22 主报告 §7.1「v5.23 待办（8 项 P2 defer）」清单**未包含** V5.22-V113-1（清单为 SEC-22-1 / P2-NEW-1 / P2-NEW-2 / PERF-5-DOC-1 / PERF-TEST-1 / P2-TC-22-1 / P2-TC-22-2 / V5.22-FLAKY-1）。

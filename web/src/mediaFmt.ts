@@ -1,5 +1,11 @@
 // 媒体信息显示格式化（素材库/导出面板共用）。
 
+import type { Source } from "./api";
+
+export function sourceDisplayName(source: Pick<Source, "path" | "display_name">): string {
+  return source.display_name || source.path.split(/[\\/]/).pop() || "未知文件";
+}
+
 // 秒 → M:SS（不足 1 小时）或 H:MM:SS。
 export function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.floor(sec));

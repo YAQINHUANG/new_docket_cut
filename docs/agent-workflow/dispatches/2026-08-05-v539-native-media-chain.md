@@ -61,7 +61,7 @@
 
 ### V52 PWA/浏览器替代刷新
 
-- `scripts/redroid-smoke-v539.ps1` 在 `192.168.192.159:5554` 上强制当前 Web/APK 构建；`server_health_ready=True`、`adb_state_ready=True`、宿主 TCP 探测 exit `0`、APK 安装/启动 exit `0`。
+- `scripts/redroid-smoke-v539.ps1` 在 `{lan-ip}:5554` 上强制当前 Web/APK 构建；`server_health_ready=True`、`adb_state_ready=True`、宿主 TCP 探测 exit `0`、APK 安装/启动 exit `0`。
 - 当前 WebView 为 `com.android.webview 125.0.6422.113`；Firefox 与 X Browser 均启动/导航 exit `0`，地址栏和页面文本可见，`page_ready=True`；脚本 exit `0`，`redroid_cleanup_ok=True`。
 - `browser_login_attempted=False` 仅表示未提供运行时密码；该结果标记为 `CONTROLLED_PWA_REDROID_SUBSTITUTE`，不替代实体设备、可信 HTTPS、真实账号、NAS/弱网和真机性能证据。
 

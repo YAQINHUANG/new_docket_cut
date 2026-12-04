@@ -4,7 +4,7 @@
     "managed": true,
     "command": "go build ./cmd/server -> temporary server binary",
     "port": 20572,
-    "dataDir": "C:/Users/huang/AppData/Local/Temp/new-docket-cut-v539-KDAcRk/data"
+    "dataDir": "C:/Users/{user}/AppData/Local/Temp/new-docket-cut-v539-KDAcRk/data"
   },
   "browserVersion": "149.0.7827.55",
   "startedAt": "2026-08-21T01:54:15.289Z",

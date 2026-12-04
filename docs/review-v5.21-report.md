@@ -83,11 +83,11 @@ v5.20 完成了 AI 计划异步任务化主体改造并修复了 5 维度审核�
 
 | 维度 | P0 | P1 | P2 | 已修复 | Defer | N/A | 报告 |
 |------|----|----|----|--------|-------|-----|------|
-| 安全 | 0 | 0 | 7 | 2 | 5 | 0 | [review-v5.21-adversarial-security.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-security.md) |
-| 正确性 | 0 | 0 | 8 | 2 | 6 | 0 | [review-v5.21-adversarial-correctness.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-correctness.md) |
-| 性能 | 0 | 0 | 7 | 3 | 3 | 1 | [review-v5.21-adversarial-performance.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-performance.md) |
-| 测试覆盖 | 0 | 0 | 9 | 0 | 5 | 4 | [review-v5.21-adversarial-test-coverage.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-test-coverage.md) |
-| 文档/UI | 0 | 1 | 4 | 0 | 3 | 1 | [review-v5.21-adversarial-docs-ui-drift.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-docs-ui-drift.md) |
+| 安全 | 0 | 0 | 7 | 2 | 5 | 0 | [review-v5.21-adversarial-security.md]({repo}/docs/review-v5.21-adversarial-security.md) |
+| 正确性 | 0 | 0 | 8 | 2 | 6 | 0 | [review-v5.21-adversarial-correctness.md]({repo}/docs/review-v5.21-adversarial-correctness.md) |
+| 性能 | 0 | 0 | 7 | 3 | 3 | 1 | [review-v5.21-adversarial-performance.md]({repo}/docs/review-v5.21-adversarial-performance.md) |
+| 测试覆盖 | 0 | 0 | 9 | 0 | 5 | 4 | [review-v5.21-adversarial-test-coverage.md]({repo}/docs/review-v5.21-adversarial-test-coverage.md) |
+| 文档/UI | 0 | 1 | 4 | 0 | 3 | 1 | [review-v5.21-adversarial-docs-ui-drift.md]({repo}/docs/review-v5.21-adversarial-docs-ui-drift.md) |
 | **合计** | **0** | **1** | **35** | **7** | **22** | **6** | — |
 
 ### 3.2 跨维度去重
@@ -111,47 +111,47 @@ v5.20 完成了 AI 计划异步任务化主体改造并修复了 5 维度审核�
 
 | 文件 | 修改 |
 |------|------|
-| [cmd/server/main.go](file:///e:/Qin/ai/new_docket_cut/cmd/server/main.go) | 启动期 `CleanupOldAIPlans(7)` 调用 |
-| [internal/api/api.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go) | CORR-8 `aiPlanWg` / SEC-4+PERF-3 `cleanupAIPlansHandler` / SEC-6 `refreshSessionLock` / PERF-4 `getAIPlanLightweightStatusHandler` / SEC-21-1/2 panic 路径修复 / PERF-3 注释修订 |
-| [internal/store/store.go](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go) | `CleanupOldAIPlans` + `DBExecForTest` + `idx_ai_plans_status_created` 索引 / PERF-1 maxIterations / PERF-4 索引注释修订 |
-| [web/src/api.ts](file:///e:/Qin/ai/new_docket_cut/web/src/api.ts) | `AIPlanLightweightStatus` 接口 + `getAIPlanLightweightStatus` / `cleanupAIPlans` 函数 |
-| [web/src/EditorPage.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.tsx) | `aiPlanAbortRef` / `AbortController` 改造 / unmount 增强 |
+| [cmd/server/main.go]({repo}/cmd/server/main.go) | 启动期 `CleanupOldAIPlans(7)` 调用 |
+| [internal/api/api.go]({repo}/internal/api/api.go) | CORR-8 `aiPlanWg` / SEC-4+PERF-3 `cleanupAIPlansHandler` / SEC-6 `refreshSessionLock` / PERF-4 `getAIPlanLightweightStatusHandler` / SEC-21-1/2 panic 路径修复 / PERF-3 注释修订 |
+| [internal/store/store.go]({repo}/internal/store/store.go) | `CleanupOldAIPlans` + `DBExecForTest` + `idx_ai_plans_status_created` 索引 / PERF-1 maxIterations / PERF-4 索引注释修订 |
+| [web/src/api.ts]({repo}/web/src/api.ts) | `AIPlanLightweightStatus` 接口 + `getAIPlanLightweightStatus` / `cleanupAIPlans` 函数 |
+| [web/src/EditorPage.tsx]({repo}/web/src/EditorPage.tsx) | `aiPlanAbortRef` / `AbortController` 改造 / unmount 增强 |
 
 ### 4.2 测试代码（4 新增 + 5 修改）
 
 | 文件 | 修改 |
 |------|------|
-| [internal/api/ai_plan_shutdown_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_shutdown_test.go) | 新增：CORR-8 2 个测试 |
-| [internal/api/ai_plan_cleanup_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go) | 新增：SEC-4 4 个测试 |
-| [internal/api/ai_plan_status_endpoint_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_status_endpoint_test.go) | 新增：PERF-4 3 个测试 |
-| [internal/api/ai_plan_session_lock_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_session_lock_test.go) | 新增：SEC-6 2 个测试 |
-| [internal/store/store_test.go](file:///e:/Qin/ai/new_docket_cut/internal/store/store_test.go) | 修改：SEC-4 store 层 3 个测试 |
-| [internal/api/ai_plan_async_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_async_test.go) | 修改：TC-9/TC-10/TC-11 |
-| [internal/api/ai_plan_recovery_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_recovery_test.go) | 修改：TC-8 |
-| [internal/api/api_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/api_test.go) | 修改：TC-7 强断言 |
-| [internal/api/export_cancel_v515_test.go](file:///e:/Qin/ai/new_docket_cut/internal/api/export_cancel_v515_test.go) | 修改：TC-3 改造 |
-| [internal/media/export_keyframe_test.go](file:///e:/Qin/ai/new_docket_cut/internal/media/export_keyframe_test.go) | 修改：TC-4 新增 |
-| [web/src/EditorPage.test.tsx](file:///e:/Qin/ai/new_docket_cut/web/src/EditorPage.test.tsx) | 修改：TC-5/TC-6/TC-12，共 111 个测试 |
+| [internal/api/ai_plan_shutdown_test.go]({repo}/internal/api/ai_plan_shutdown_test.go) | 新增：CORR-8 2 个测试 |
+| [internal/api/ai_plan_cleanup_test.go]({repo}/internal/api/ai_plan_cleanup_test.go) | 新增：SEC-4 4 个测试 |
+| [internal/api/ai_plan_status_endpoint_test.go]({repo}/internal/api/ai_plan_status_endpoint_test.go) | 新增：PERF-4 3 个测试 |
+| [internal/api/ai_plan_session_lock_test.go]({repo}/internal/api/ai_plan_session_lock_test.go) | 新增：SEC-6 2 个测试 |
+| [internal/store/store_test.go]({repo}/internal/store/store_test.go) | 修改：SEC-4 store 层 3 个测试 |
+| [internal/api/ai_plan_async_test.go]({repo}/internal/api/ai_plan_async_test.go) | 修改：TC-9/TC-10/TC-11 |
+| [internal/api/ai_plan_recovery_test.go]({repo}/internal/api/ai_plan_recovery_test.go) | 修改：TC-8 |
+| [internal/api/api_test.go]({repo}/internal/api/api_test.go) | 修改：TC-7 强断言 |
+| [internal/api/export_cancel_v515_test.go]({repo}/internal/api/export_cancel_v515_test.go) | 修改：TC-3 改造 |
+| [internal/media/export_keyframe_test.go]({repo}/internal/media/export_keyframe_test.go) | 修改：TC-4 新增 |
+| [web/src/EditorPage.test.tsx]({repo}/web/src/EditorPage.test.tsx) | 修改：TC-5/TC-6/TC-12，共 111 个测试 |
 
 ### 4.3 文档（6 修改 + 6 新增）
 
 | 文件 | 修改 |
 |------|------|
-| [CHANGELOG.md](file:///e:/Qin/ai/new_docket_cut/CHANGELOG.md) | `[v5.21]` 段落 |
-| [AGENTS.md](file:///e:/Qin/ai/new_docket_cut/AGENTS.md) | V112 条目 |
-| [CLAUDE.md](file:///e:/Qin/ai/new_docket_cut/CLAUDE.md) | V112 条目 |
-| [docs/superpowers/plans/README.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/plans/README.md) | V53 路线图条目 |
-| [docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md) | DRIFT-6/7/9/13 修订 |
-| [docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md) | DRIFT-11 L-06 补注 |
-| [docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md](file:///e:/Qin/ai/new_docket_cut/docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md) | DRIFT-14/15 修订 |
-| [web/public/sw.js](file:///e:/Qin/ai/new_docket_cut/web/public/sw.js) | CACHE_NAME 更新 |
-| [web/src/pwa.test.ts](file:///e:/Qin/ai/new_docket_cut/web/src/pwa.test.ts) | allowedPrefixes 追加 |
-| [docs/agent-prompt-v5.21.md](file:///e:/Qin/ai/new_docket_cut/docs/agent-prompt-v5.21.md) | 新增：本轮任务提示词 |
-| [docs/review-v5.21-adversarial-security.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-security.md) | 新增：安全维度报告 |
-| [docs/review-v5.21-adversarial-correctness.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-correctness.md) | 新增：正确性维度报告 |
-| [docs/review-v5.21-adversarial-performance.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-performance.md) | 新增：性能维度报告 |
-| [docs/review-v5.21-adversarial-test-coverage.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-test-coverage.md) | 新增：测试覆盖维度报告 |
-| [docs/review-v5.21-adversarial-docs-ui-drift.md](file:///e:/Qin/ai/new_docket_cut/docs/review-v5.21-adversarial-docs-ui-drift.md) | 新增：文档/UI 一致性维度报告 |
+| [CHANGELOG.md]({repo}/CHANGELOG.md) | `[v5.21]` 段落 |
+| [AGENTS.md]({repo}/AGENTS.md) | V112 条目 |
+| [CLAUDE.md]({repo}/CLAUDE.md) | V112 条目 |
+| [docs/superpowers/plans/README.md]({repo}/docs/superpowers/plans/README.md) | V53 路线图条目 |
+| [docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md]({repo}/docs/superpowers/specs/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md) | DRIFT-6/7/9/13 修订 |
+| [docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md]({repo}/docs/superpowers/specs/2026-06-01-mobile-video-editor-requirements.md) | DRIFT-11 L-06 补注 |
+| [docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md]({repo}/docs/superpowers/plans/2026-07-20-v5.20-p2-perf-1-ai-plan-async.md) | DRIFT-14/15 修订 |
+| [web/public/sw.js]({repo}/web/public/sw.js) | CACHE_NAME 更新 |
+| [web/src/pwa.test.ts]({repo}/web/src/pwa.test.ts) | allowedPrefixes 追加 |
+| [docs/agent-prompt-v5.21.md]({repo}/docs/agent-prompt-v5.21.md) | 新增：本轮任务提示词 |
+| [docs/review-v5.21-adversarial-security.md]({repo}/docs/review-v5.21-adversarial-security.md) | 新增：安全维度报告 |
+| [docs/review-v5.21-adversarial-correctness.md]({repo}/docs/review-v5.21-adversarial-correctness.md) | 新增：正确性维度报告 |
+| [docs/review-v5.21-adversarial-performance.md]({repo}/docs/review-v5.21-adversarial-performance.md) | 新增：性能维度报告 |
+| [docs/review-v5.21-adversarial-test-coverage.md]({repo}/docs/review-v5.21-adversarial-test-coverage.md) | 新增：测试覆盖维度报告 |
+| [docs/review-v5.21-adversarial-docs-ui-drift.md]({repo}/docs/review-v5.21-adversarial-docs-ui-drift.md) | 新增：文档/UI 一致性维度报告 |
 
 ---
 

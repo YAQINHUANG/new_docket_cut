@@ -1,5 +1,6 @@
 import { useState, useEffect, memo } from "react";
 import type { Source } from "./api";
+import { sourceDisplayName } from "./mediaFmt";
 
 // 重链/重试按钮共享基础样式（仅 color 不同，4 处复用）
 const relinkBtnBase: React.CSSProperties = {
@@ -33,9 +34,9 @@ export const StatusToasts = memo(function StatusToasts({
 
   for (const s of sources) {
     if (s.status === "missing") {
-      toasts.push({ msg: `源文件缺失: ${s.path.split("/").pop()}`, key: `missing-${s.id}`, sourceId: s.id });
+      toasts.push({ msg: `源文件缺失: ${sourceDisplayName(s)}`, key: `missing-${s.id}`, sourceId: s.id });
     } else if (s.status === "failed") {
-      toasts.push({ msg: `代理生成失败: ${s.path.split("/").pop()}`, key: `failed-${s.id}` });
+      toasts.push({ msg: `代理生成失败: ${sourceDisplayName(s)}`, key: `failed-${s.id}` });
     }
   }
 

@@ -4,7 +4,7 @@
 - 审核版本：v5.19（HEAD 26561bc，基于 v5.18）
 - 审核维度：安全（依据 `docs/superpowers/audit-checklist.md` §2.1 五项 checklist）
 - 审核员：对抗性代码审核员（GLM-5.2）
-- 工作区：`E:\Qin\ai\new_docket_cut`
+- 工作区：`{repo}`
 
 ---
 
@@ -48,14 +48,14 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\helpers.go:21-23`：`startsWithDotDot` 实现（`rel == ".." || strings.HasPrefix(rel, ".."+os.PathSeparator)`）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2119-2122`：`serveFile` 入口 `..` 前缀 + `os.PathSeparator+".."` 段双重校验，命中即 403
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2277-2295`：`pathAllowed` 用 `filepath.Rel` + `startsWithDotDot` 校验 `MediaRoots` 内路径，并 `EvalSymlinks` 解析符号链接防越界（v3.0 F3 修复）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2210-2233`：`resolveExistingPrefix` + `isPathWithinDir` 解析符号链接纵深防御，避免软链接指向目录外
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2199-2202`：`serveFile` 二次校验 `pathInAllowedDirs`（同时校验 `DataDir` 与 `ExternalStorageDirs`）
-- `E:\Qin\ai\new_docket_cut\internal\api\helpers.go:43-79`：`pathInAllowedDirs` 纯函数，空路径/空配置兜底
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2186`：`filepath.Join(src.StripDir, filepath.Base(segs[2]))` 用 `filepath.Base` 剥离目录，仅保留文件名
-- `E:\Qin\ai\new_docket_cut\internal\api\api_test.go:4679`：已有 `..%2F..%2Fetc%2Fpasswd` 穿越测试覆盖
+- `{repo}\internal\api\helpers.go:21-23`：`startsWithDotDot` 实现（`rel == ".." || strings.HasPrefix(rel, ".."+os.PathSeparator)`）
+- `{repo}\internal\api\api.go:2119-2122`：`serveFile` 入口 `..` 前缀 + `os.PathSeparator+".."` 段双重校验，命中即 403
+- `{repo}\internal\api\api.go:2277-2295`：`pathAllowed` 用 `filepath.Rel` + `startsWithDotDot` 校验 `MediaRoots` 内路径，并 `EvalSymlinks` 解析符号链接防越界（v3.0 F3 修复）
+- `{repo}\internal\api\api.go:2210-2233`：`resolveExistingPrefix` + `isPathWithinDir` 解析符号链接纵深防御，避免软链接指向目录外
+- `{repo}\internal\api\api.go:2199-2202`：`serveFile` 二次校验 `pathInAllowedDirs`（同时校验 `DataDir` 与 `ExternalStorageDirs`）
+- `{repo}\internal\api\helpers.go:43-79`：`pathInAllowedDirs` 纯函数，空路径/空配置兜底
+- `{repo}\internal\api\api.go:2186`：`filepath.Join(src.StripDir, filepath.Base(segs[2]))` 用 `filepath.Base` 剥离目录，仅保留文件名
+- `{repo}\internal\api\api_test.go:4679`：已有 `..%2F..%2Fetc%2Fpasswd` 穿越测试覆盖
 
 未发现新增 `filepath.Join(userInput, ...)` 未前置校验的调用点。
 
@@ -65,16 +65,16 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\.gitignore:5`：`config.yaml` 已忽略
-- `E:\Qin\ai\new_docket_cut\.gitignore:14`：`login.json` 已忽略
+- `{repo}\.gitignore:5`：`config.yaml` 已忽略
+- `{repo}\.gitignore:14`：`login.json` 已忽略
 - `git ls-files config.yaml cookies.txt login.json` 返回空 → 未被 git 追踪
-- `E:\Qin\ai\new_docket_cut\config.yaml:12`：`password_hash: "$2a$10$mO9iZfWUkxwGMBP5MNe3Bu62KgnLr8PICWb9cTvmCiPddKiY6PZ5G"`（bcrypt 哈希，非明文；但与 example `REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw` 不一致）
-- `E:\Qin\ai\new_docket_cut\config.yaml:21`：`api_key: ""`（空）
-- `E:\Qin\ai\new_docket_cut\config.example.yaml:48-49`：占位符模板正确
-- `E:\Qin\ai\new_docket_cut\cookies.txt`：仅含 libcurl 模板注释，无实际 cookie 内容
-- `E:\Qin\ai\new_docket_cut\internal\llm\llm.go:192`：`Authorization: Bearer <apiKey>` 仅经 HTTP Header 传递，不写入日志
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2960-2974`：sessionID 存储 SHA-256(token) 前 16 位 hex，DB 不存原 token
-- `E:\Qin\ai\new_docket_cut\internal\auth\auth.go:41`：`rand.Read` 失败 panic，避免生成可预测的全零 token
+- `{repo}\config.yaml:12`：`password_hash: "{redacted-bcrypt-hash}"`（bcrypt 哈希，非明文；但与 example `REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw` 不一致）
+- `{repo}\config.yaml:21`：`api_key: ""`（空）
+- `{repo}\config.example.yaml:48-49`：占位符模板正确
+- `{repo}\cookies.txt`：仅含 libcurl 模板注释，无实际 cookie 内容
+- `{repo}\internal\llm\llm.go:192`：`Authorization: Bearer <apiKey>` 仅经 HTTP Header 传递，不写入日志
+- `{repo}\internal\api\api.go:2960-2974`：sessionID 存储 SHA-256(token) 前 16 位 hex，DB 不存原 token
+- `{repo}\internal\auth\auth.go:41`：`rand.Read` 失败 panic，避免生成可预测的全零 token
 - 测试中 `password=pw`/`password="secret"` 均为测试 fixture，不构成泄露
 - `docs/perf/baseline-v1.0.md:100,102`：脚本示例已提示 `<USER>`/`<PASS>` 占位符替换
 - `docs/perf/smoke-e2e.go:151`：`password: "admin"` 是测试辅助脚本默认值（部署时由 `-password` flag 覆盖）
@@ -85,13 +85,13 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\web\src\api.ts:106-108`：`post` helper 统一注入 `credentials: "include"`
+- `{repo}\web\src\api.ts:106-108`：`post` helper 统一注入 `credentials: "include"`
 - 19 处 POST/PUT/DELETE/PATCH 调用全部带 `credentials: "include"`（Grep 结果，无遗漏）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:254`：`c.SetCookie(name, value, maxAge, "/", "", secure, true)` 最后参数 `HttpOnly=true`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:242-255`：`setAuthCookie` 根据 `sameSite` 派生 `Secure`（`SameSite=None` 强制 `Secure=true`）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:220-237`：CORS 仅当 origin 非空、非 "null" 且在 `CORSAllowedOrigins` 白名单时回显具体值；`Vary: Origin` 始终添加防缓存串域
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:232-235`：OPTIONS 预检短路返回 204 No Content，在 requireAuth 之前
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:374-381`：`requireAuth` 中间件校验 `cookieName` + `ValidSession(tok)`，所有 `/api/*`（除 login/logout）前置此中间件
+- `{repo}\internal\api\api.go:254`：`c.SetCookie(name, value, maxAge, "/", "", secure, true)` 最后参数 `HttpOnly=true`
+- `{repo}\internal\api\api.go:242-255`：`setAuthCookie` 根据 `sameSite` 派生 `Secure`（`SameSite=None` 强制 `Secure=true`）
+- `{repo}\internal\api\api.go:220-237`：CORS 仅当 origin 非空、非 "null" 且在 `CORSAllowedOrigins` 白名单时回显具体值；`Vary: Origin` 始终添加防缓存串域
+- `{repo}\internal\api\api.go:232-235`：OPTIONS 预检短路返回 204 No Content，在 requireAuth 之前
+- `{repo}\internal\api\api.go:374-381`：`requireAuth` 中间件校验 `cookieName` + `ValidSession(tok)`，所有 `/api/*`（除 login/logout）前置此中间件
 
 ### 2.4 SQL 注入 ✅ 通过
 
@@ -100,8 +100,8 @@
 **证据**：
 
 - `Grep fmt.Sprintf.*SELECT|INSERT|UPDATE|DELETE` 在 `internal/` 返回 0 命中
-- `E:\Qin\ai\new_docket_cut\internal\store\store.go:873`：`UPDATE sources SET status='missing' WHERE id IN ("+placeholders+")` — `placeholders` 是 `strings.Repeat("?,", end-i-1)+"?"`，外部 `ids` 通过 `args[j] = id` 参数化传入（line 870-872）
-- `E:\Qin\ai\new_docket_cut\internal\store\store.go:1951`：`WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ")` — `placeholders[i] = "?"` 固定字符串（line 1947），外部 `types` 通过 `args = append(args, t)` 参数化传入（line 1948），且代码注释明确「types 为硬编码常量集合，不接收外部输入，无注入风险」
+- `{repo}\internal\store\store.go:873`：`UPDATE sources SET status='missing' WHERE id IN ("+placeholders+")` — `placeholders` 是 `strings.Repeat("?,", end-i-1)+"?"`，外部 `ids` 通过 `args[j] = id` 参数化传入（line 870-872）
+- `{repo}\internal\store\store.go:1951`：`WHERE project_id=? AND action_type IN (" + strings.Join(placeholders, ",") + ")` — `placeholders[i] = "?"` 固定字符串（line 1947），外部 `types` 通过 `args = append(args, t)` 参数化传入（line 1948），且代码注释明确「types 为硬编码常量集合，不接收外部输入，无注入风险」
 - 其余 200+ SQL 调用全部使用 `?` 占位符 + `args...` 参数化
 
 ### 2.5 权限边界 ✅ 通过
@@ -110,19 +110,19 @@
 
 **证据**：
 
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1792-1801`：`exportBelongsToUser` 通过 `GetExport` + `GetProject` 双重校验 export 与项目归属
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:1805-1811`：`projectBelongsToUser` 校验项目存在（单用户系统等价于归属当前用户）
+- `{repo}\internal\api\api.go:1792-1801`：`exportBelongsToUser` 通过 `GetExport` + `GetProject` 双重校验 export 与项目归属
+- `{repo}\internal\api\api.go:1805-1811`：`projectBelongsToUser` 校验项目存在（单用户系统等价于归属当前用户）
 - 全代码 87 处 `projectBelongsToUser` / `exportBelongsToUser` 调用，每个 handler 前置校验
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5343-5351`（getAISuggestionHandler）：`projectBelongsToUser` + `ClipBelongsToProject` 双重校验
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5448-5451`（acceptAISuggestionHandler）：`sug.ProjectID != pid` 二次校验防越权
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5642-5650`（listKeyframesHandler）：`projectBelongsToUser` + `ClipBelongsToProject`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5750-5758`（updateKeyframeHandler）：`projectBelongsToUser` + `KeyframeBelongsToProject`
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5827-5835`（deleteKeyframeHandler）：`projectBelongsToUser` + `KeyframeBelongsToProject`
-- `E:\Qin\ai\new_docket_cut\internal\store\store.go:1484-1487`：`DeleteMarker` DB 层 `WHERE id=? AND project_id=?` 兜底校验
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:4158-4161`（pasteHandler）：`src.ProjectID != pid` 强制校验，防 IDOR 跨项目引用（v5.18 修复，注释明确「攻击者可通过直传 source_id + target_project_id 引用他人项目的源」）
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:4106-4109`（pasteHandler 跨项目）：`projectBelongsToUser(body.TargetProjectID)` 校验目标项目归属
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:5962-5965`（applyAIPlanHandler）：`plan.ProjectID != pid` 校验
-- `E:\Qin\ai\new_docket_cut\internal\api\api.go:2186-2194`（serveFile）：按路径前缀 `export/<id>.mp4` → `exportBelongsToUser`；`proxy/strip/frames/waveform/<sid>...` → `GetSource` + `projectBelongsToUser(src.ProjectID)`
+- `{repo}\internal\api\api.go:5343-5351`（getAISuggestionHandler）：`projectBelongsToUser` + `ClipBelongsToProject` 双重校验
+- `{repo}\internal\api\api.go:5448-5451`（acceptAISuggestionHandler）：`sug.ProjectID != pid` 二次校验防越权
+- `{repo}\internal\api\api.go:5642-5650`（listKeyframesHandler）：`projectBelongsToUser` + `ClipBelongsToProject`
+- `{repo}\internal\api\api.go:5750-5758`（updateKeyframeHandler）：`projectBelongsToUser` + `KeyframeBelongsToProject`
+- `{repo}\internal\api\api.go:5827-5835`（deleteKeyframeHandler）：`projectBelongsToUser` + `KeyframeBelongsToProject`
+- `{repo}\internal\store\store.go:1484-1487`：`DeleteMarker` DB 层 `WHERE id=? AND project_id=?` 兜底校验
+- `{repo}\internal\api\api.go:4158-4161`（pasteHandler）：`src.ProjectID != pid` 强制校验，防 IDOR 跨项目引用（v5.18 修复，注释明确「攻击者可通过直传 source_id + target_project_id 引用他人项目的源」）
+- `{repo}\internal\api\api.go:4106-4109`（pasteHandler 跨项目）：`projectBelongsToUser(body.TargetProjectID)` 校验目标项目归属
+- `{repo}\internal\api\api.go:5962-5965`（applyAIPlanHandler）：`plan.ProjectID != pid` 校验
+- `{repo}\internal\api\api.go:2186-2194`（serveFile）：按路径前缀 `export/<id>.mp4` → `exportBelongsToUser`；`proxy/strip/frames/waveform/<sid>...` → `GetSource` + `projectBelongsToUser(src.ProjectID)`
 
 ---
 
@@ -131,7 +131,7 @@
 ### P2-1 PWA CACHE_NAME 漂移（v5.6 → v5.19 未同步）
 
 - **优先级**：P2
-- **文件路径**：`E:\Qin\ai\new_docket_cut\web\public\sw.js:11`
+- **文件路径**：`{repo}\web\public\sw.js:11`
 - **行号**：11
 - **证据**：`const CACHE_NAME = 'v5.6-pwa-20260711';` — HEAD 为 v5.19（commit 26561bc），CACHE_NAME 仍停留在 v5.6
 - **影响**：旧版本 cache key 残留，前端发版后用户可能命中旧 cache 资源（含可能的旧版 JS/HTML），与 v2.4 P1-2 同类问题。本次仅为 PWA 行为偏差，不构成可利用的安全漏洞（同源 cache 不会跨用户串数据），故定 P2。
@@ -142,9 +142,9 @@
 ### P2-2 config.yaml 中 password_hash 与 example 占位符不一致（待验证）
 
 - **优先级**：P2（推测，待验证）
-- **文件路径**：`E:\Qin\ai\new_docket_cut\config.yaml:12`
+- **文件路径**：`{repo}\config.yaml:12`
 - **行号**：12
-- **证据**：`password_hash: "$2a$10$mO9iZfWUkxwGMBP5MNe3Bu62KgnLr8PICWb9cTvmCiPddKiY6PZ5G"` — 是真实的 bcrypt 哈希（非 `REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw` 占位符）
+- **证据**：`password_hash: "{redacted-bcrypt-hash}"` — 是真实的 bcrypt 哈希（非 `REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw` 占位符）
 - **影响**：config.yaml 虽已 `.gitignore` 排除且 `git ls-files` 确认未追踪，但本地文件中保留了真实哈希。bcrypt 工作因子 10 仍较强（破解成本高），但开发环境留下可被本地工具/恶意软件读取的哈希，违反「最小化敏感信息留存」原则。
 - **复现依据**：`Read config.yaml` 返回真实哈希值；`Read config.example.yaml` 返回占位符。
 - **修复建议**：将 `config.yaml` 的 `password_hash` 改回 `REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw` 占位符（与 example 一致），由部署者运行 `go run ./cmd/hashpw <password>` 重新生成；或在 README 明确说明该哈希对应默认密码 `admin`（仅开发环境）。
@@ -153,7 +153,7 @@
 ### P2-3 cancelExportHandler 代码缩进异常（推测，待验证）
 
 - **优先级**：P2（推测，待验证，非安全问题）
-- **文件路径**：`E:\Qin\ai\new_docket_cut\internal\api\api.go:1831-1835`
+- **文件路径**：`{repo}\internal\api\api.go:1831-1835`
 - **行号**：1831-1835
 - **证据**：
 

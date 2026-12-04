@@ -1,7 +1,7 @@
 // v5.35 真机浏览器测试脚本 — 闭合 v5.33 四项「可接受现状」P2
 // S-5 CSP nonce / C-8/D-8 数据可视化色变量化 / C-9 密集工具栏响应式
 // 回归：TC-1 FOUC / TC-2 Tab 导航 / TC-3 WCAG AA / 深色模式功能
-// 使用 Playwright + 本地 Chromium（D:\Users\huang\AppData\Local\ms-playwright\chromium-1228）
+// 使用 Playwright + 本地 Chromium（D:\Users\{user}\AppData\Local\ms-playwright\chromium-1228）
 
 import { chromium } from "playwright";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ const APP_URL = "http://localhost:8080";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SHOTS_DIR = join(__dirname, "..", "..", "docs", "test-results-browser-v535");
 const CHROMIUM_PATH =
-  "D:\\Users\\huang\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
+  "D:\\Users\\{user}\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe";
 
 mkdirSync(SHOTS_DIR, { recursive: true });
 

@@ -49,7 +49,7 @@
 
 V84 切片在 `btnAgent` click handler 的 `catch(e)` 块中仅调用 `showAgentAlert` 显示错误，**未调用 `hideAgentDegradedAlert`** 清理前次会话可能残留的降级告警。当用户连续触发 btnAgent 异常路径（如先触发 LLM 降级会话显示「LLM 降级运行中」告警，再触发 5xx 异常），前次会话的降级告警会残留显示，造成 UI 状态混乱。
 
-**代码引用**：[index.html btnAgent catch 块](file:///e:/Qin/ai/make_money/quantrec/web/static/index.html)（V84 commit 4707e02 新增，`btnAgent` click handler 的 `catch(e)` 块）
+**代码引用**：[index.html btnAgent catch 块](file:///{local-dir}/ai/make_money/quantrec/web/static/index.html)（V84 commit 4707e02 新增，`btnAgent` click handler 的 `catch(e)` 块）
 
 **影响**：异常路径下 UI 状态不一致（降级告警残留），用户体验问题，非功能缺陷。
 

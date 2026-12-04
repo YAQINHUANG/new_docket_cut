@@ -1,0 +1,53 @@
+M03 拖动请求差分，2026-11-30 UTC
+远端起点 1b4ef533393d90d6b1146f2b512977c8eb3a0b09 / b88305029982ef6ae4ec8f22f4a099eea6e8b494
+对照构建源码 a119c1ae15c1ce794a3daf3c3a7ddf0755c42100 / 891f49c8603ac21acebcdc580d0d49903974a493
+对照采集器和冻结计划 1f96ab79bd06a97243f344715bef2e55e10803cd / afb69c5ea09056feaf09430eec37fb74973a68a7
+整改构建和采集器 cf0266486cb2ca10eb4c1ff3d175a251ea835fe4 / 25a85a3e72ff66914dd7d821617c538b65846ed3
+阶段账本和证据作为实际受测源码后的 docs-only 提交。Draft 远端读回记录见同一 PR。
+
+运行环境为隔离 Linux x86_64 6.18.57，4 核配额（cpu.max 400000 100000），有效 CPU 0–4。
+Chromium 156.0.8078.79，Playwright Core 1.60.0，Node 24.22.3，npm 11.19.1，FFmpeg 7.1.5。
+真实无头 Chromium，编辑器页面带到该 Chromium 实例的前台，指针端点 visibilityState 均为 visible。
+页面、实际控制的默认 Worker 均按 260 ms RTT、300 KiB/s 下行、160 KiB/s 上行限速。
+合成副本通过只读 SQLite 备份生成，分两次启动隔离本机 Go 服务及全新浏览器上下文。
+不存在真实账户、真实项目、NAS、实体设备或生产链路。
+
+对照命令（退出 0）
+  cd /workspace/docket-s4-m03-range
+  S4_CACHE_PORT=4292 S4_CACHE_MODE=m03-range-policy S4_CACHE_WORKER=default \
+    S4_CACHE_SEEDED_FROM=/workspace/docket-s4-m03-visibility-results/contrast \
+    S4_CACHE_MEDIA_DIR=/workspace/docket-s4-m03-results/matrix/media \
+    PLAYWRIGHT_MODULE=/workspace/new_docket_cut/node_modules/playwright-core \
+    bash scripts/s4-cache-acceptance.sh /workspace/docket-s4-m03-range-results/baseline \
+    /workspace/docket-s4-m03-continuity-results/product-build
+跑前在对照构建目录对 ../m03-continuity/product-build.sha256 完整清单执行 sha256sum -c，24/24 一致，退出 0。
+git diff --stat a119c1ae15c1ce794a3daf3c3a7ddf0755c42100 HEAD -- web/src web/public web/package.json web/package-lock.json internal cmd go.mod go.sum
+  上述检查在整改前完成，匹配路径没有差分，退出 0。
+Chromium 退出 0 表示执行结束，baseline/summary.json 保留一次应用触发的早发 Range。
+
+npm --prefix web ci --offline --cache /workspace/.npm-cache --no-fund --no-audit（退出 0）
+npm --prefix web test -- src/Timeline.delivery.test.tsx（旧实现定点反例，退出 1，1 失败／11 通过）
+npm --prefix web run build（整改固定源码，退出 0）
+  拷贝 fresh web/dist 及已绑定 a119c1a 的 Go server 至 fixed-build。
+  用 cmp 验证 Go server 和 dist/sw.js 与对照逐字节相同，均退出 0。
+  fixed-build.sha256 为整改产物清单。两次运行的 identity.txt 包括实际采集源码、服务与静态资产散列及五份源媒体指纹。
+  baseline/ 与 fixed/ 每份 packets-{1..4}.json.gz 自带实际 480p 代理指纹及 ffprobe 选帧定位表。
+
+仅重取三个中线动作（退出 0）
+  S4_CACHE_PORT=4292 S4_CACHE_MODE=m03-range-policy S4_CACHE_WORKER=default S4_RANGE_RECHECK=midline \
+    S4_CACHE_SEEDED_FROM=/workspace/docket-s4-m03-visibility-results/contrast \
+    S4_CACHE_MEDIA_DIR=/workspace/docket-s4-m03-results/matrix/media \
+    PLAYWRIGHT_MODULE=/workspace/new_docket_cut/node_modules/playwright-core \
+    bash scripts/s4-cache-acceptance.sh /workspace/docket-s4-m03-range-results/fixed \
+    /workspace/docket-s4-m03-range-results/fixed-build
+
+归档复算（退出 0）
+  解压目标目录 observations 和 packets-1 至 packets-4 的 .json.gz 到同一临时目录。
+  node web/scripts/s4-cache-acceptance/range-policy.mjs <该临时目录>/observations.json
+  与各自目录内的 summary.json 逐字节比较。
+  node --test web/scripts/s4-cache-acceptance/test-range-policy.mjs（退出 0，3/3）
+  npm --prefix web test（见 vitest.exit 和 vitest.log）
+
+单轮对照六次预定手势与三次受影响中线复测全部留档。两个运行的 server.log、browser.log、browser.exit 和原始请求均保留。
+待定历史旧 Range 继续 UNKNOWN。本轮没有拖动中新发且已证实符合例外的旧源续读。
+本轮没有重做播放窗口、浏览器停用 Worker 路径、导出并发或弱网冷打开。

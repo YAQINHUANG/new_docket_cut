@@ -1,0 +1,59 @@
+
+> web@0.0.0 build
+> tsc -b && vite build
+
+vite v8.0.16 building client environment for production...
+[2Ktransforming...✓ 63 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                               2.63 kB │ gzip:   1.40 kB
+dist/assets/index-LfyvWChM.css                4.42 kB │ gzip:   1.70 kB
+dist/assets/esm-D93Zn4fo.js                   0.24 kB │ gzip:   0.20 kB
+dist/assets/esm-Dxc8RwM2.js                   0.35 kB │ gzip:   0.24 kB
+dist/assets/esm-m7f1iumR.js                   0.54 kB │ gzip:   0.37 kB
+dist/assets/web-DfH9NoUl.js                   0.95 kB │ gzip:   0.48 kB
+dist/assets/web-BM5TPZNL.js                   1.19 kB │ gzip:   0.54 kB
+dist/assets/SourcePreviewModal-FNTgpnvO.js    5.17 kB │ gzip:   2.00 kB
+dist/assets/SourceLibrary-B8LnJFGC.js         6.19 kB │ gzip:   2.39 kB
+dist/assets/ActionSummaryPanel-hTurPIgm.js    7.63 kB │ gzip:   2.76 kB
+dist/assets/esm-D1oAGHBr.js                   9.72 kB │ gzip:   3.13 kB
+dist/assets/SourceBrowser-BG7p-rl9.js        11.56 kB │ gzip:   4.24 kB
+dist/assets/ExportPage-BgAmR19n.js           26.19 kB │ gzip:   8.32 kB
+dist/assets/index-Dg2K4XxK.js               371.56 kB │ gzip: 113.11 kB
+
+✓ built in 275ms
+npm notice
+npm notice New major version of npm available! 11.19.1 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+{"stage":"prototype","group":"open","cache":"cold","ident":1,"frame":90,"status":"observed","ms":662.39990234375,"near":{"code":90,"pts":3600000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"cold","ident":1,"frame":31,"status":"observed","ms":554.5,"near":{"code":31,"pts":1240000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"cold","ident":1,"frame":115,"status":"observed","ms":320.900146484375,"near":{"code":115,"pts":4600000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"cold","ident":1,"frame":181,"status":"observed","ms":315.5,"near":{"code":181,"pts":7240000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"cold","ident":2,"frame":39,"status":"observed","ms":311.60009765625,"near":{"code":39,"pts":1560000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"cold","ident":1,"frame":78,"status":"observed","ms":333.300048828125,"near":{"code":78,"pts":3120000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"cold","ident":2,"frame":143,"status":"observed","ms":319.800048828125,"near":{"code":143,"pts":5720000},"path":"indexed"}
+{"stage":"prototype","group":"setup","cache":"cold","ident":3,"frame":17,"status":"observed","ms":470.199951171875,"near":{"code":17,"pts":680000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"cold","ident":3,"frame":31,"status":"observed","ms":355.900146484375,"near":{"code":31,"pts":1240000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"cold","ident":3,"frame":115,"status":"observed","ms":355.199951171875,"near":{"code":115,"pts":4600000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"cold","ident":3,"frame":181,"status":"observed","ms":362.7998046875,"near":{"code":181,"pts":7240000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"cold","ident":4,"frame":39,"status":"observed","ms":343.89990234375,"near":{"code":39,"pts":1560000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"cold","ident":3,"frame":78,"status":"observed","ms":342.60009765625,"near":{"code":78,"pts":3120000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"cold","ident":4,"frame":143,"status":"observed","ms":363.89990234375,"near":{"code":143,"pts":5720000},"path":"indexed"}
+{"stage":"prototype","group":"open","cache":"warm","ident":1,"frame":90,"status":"observed","ms":363.800048828125,"near":{"code":90,"pts":3600000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"warm","ident":1,"frame":31,"status":"observed","ms":53.199951171875,"near":{"code":31,"pts":1240000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"warm","ident":1,"frame":115,"status":"observed","ms":65.2001953125,"near":{"code":115,"pts":4600000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-same","cache":"warm","ident":1,"frame":181,"status":"observed","ms":61.199951171875,"near":{"code":181,"pts":7240000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"warm","ident":2,"frame":39,"status":"observed","ms":53.400146484375,"near":{"code":39,"pts":1560000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"warm","ident":1,"frame":78,"status":"observed","ms":58.900146484375,"near":{"code":78,"pts":3120000},"path":"indexed"}
+{"stage":"prototype","group":"ordinary-cross","cache":"warm","ident":2,"frame":143,"status":"observed","ms":54.099853515625,"near":{"code":143,"pts":5720000},"path":"indexed"}
+{"stage":"prototype","group":"setup","cache":"warm","ident":3,"frame":17,"status":"observed","ms":69.10009765625,"near":{"code":17,"pts":680000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"warm","ident":3,"frame":31,"status":"observed","ms":59.2001953125,"near":{"code":31,"pts":1240000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"warm","ident":3,"frame":115,"status":"observed","ms":51.800048828125,"near":{"code":115,"pts":4600000},"path":"indexed"}
+{"stage":"prototype","group":"textured-same","cache":"warm","ident":3,"frame":181,"status":"observed","ms":58.900146484375,"near":{"code":181,"pts":7240000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"warm","ident":4,"frame":39,"status":"observed","ms":54.099853515625,"near":{"code":39,"pts":1560000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"warm","ident":3,"frame":78,"status":"observed","ms":60.5,"near":{"code":78,"pts":3120000},"path":"indexed"}
+{"stage":"prototype","group":"textured-cross","cache":"warm","ident":4,"frame":143,"status":"observed","ms":54.400146484375,"near":{"code":143,"pts":5720000},"path":"indexed"}
+{"stage":"prototype","group":"legacy-fallback","cache":"first","ident":5,"frame":29,"status":"observed","ms":479.39990234375,"near":{"code":29,"pts":1160000},"path":"native"}
+{"stage":"prototype","group":"legacy-fallback","cache":"first","ident":5,"frame":123,"status":"observed","ms":201.89990234375,"near":{"code":123,"pts":4920000},"path":"native"}

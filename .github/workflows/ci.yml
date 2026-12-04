@@ -1,0 +1,94 @@
+name: CI
+
+# 节省检查额度：每次推送只跑 go 和 web；long-media 与 docker 只在 PR 标为可审核、
+# 手动触发或推送到 main 时运行。同一 PR 的新推送会取消尚未完成的旧检查。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: go test -tags test ./... -short -count=1 -timeout 300s
+      - run: go vet -tags test ./...
+      - run: go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+      - run: |
+          "$(go env GOPATH)/bin/staticcheck" -tags test ./...
+
+  long-media:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: >-
+          go test -tags test ./internal/api ./internal/media
+          -run '^(TestRC1LongMedia|TestRC1ReverseExport1080p|TestReverseExportPreservesEveryFrameAcrossChunks|TestProxyVariantFaststartRealFFmpeg|TestExportUsesHDRColorAfterTrimmingSDRIntro|TestExportKeepsVideoAndAudioAcrossCodingChanges|TestImportedProxiesKeepColorAndSoundAcrossCodingChanges|TestImportedTimelineUsesTheVideoDuration|TestImportRejectsTruncatedRecordingBeforePublishing)$'
+          -count=1 -timeout 480s -v
+      - run: >-
+          go test -tags test ./internal/api
+          -run '^(TestExportPhoneColorMatchesSDRReference|TestImportWithOneMissingPhoneColorTag|TestExportUsesFrameColorAndWritesCompleteRec709|TestReverseExportForwardPiecesFitCheckedSpace)$'
+          -count=1 -timeout 480s -v
+      - run: >-
+          go test -tags test ./internal/api
+          -run '^(TestImportProcessingCountsReadsButNotWaitingForReadSlot|TestRelinkPassesConfirmedDurationToProxyTask|TestImportBudgetBeforeHashUsesTheCurrentVideoDuration|TestResentUploadUsesVerifiedDuration|TestBatchImportWaitsForReadSlotsWithoutUsingProcessingBudget)$'
+          -count=1 -timeout 480s -v
+
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx vitest run --pool=threads --maxWorkers=1
+      - run: npx tsc -b
+      - run: npm run lint
+      - run: npm run build
+
+  docker:
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build --platform linux/amd64 -t docket-cut:ci .
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: ./scripts/package-release.sh v1.0.0-rc1 "$RUNNER_TEMP/docket-cut-v1.0.0-rc1.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docket-cut-v1.0.0-rc1-install
+          path: ${{ runner.temp }}/docket-cut-v1.0.0-rc1.tar.gz
+          retention-days: 7
+      - run: |
+          RC1_SMOKE_IMAGE=docket-cut:ci RC1_INSTALL_BUNDLE="$RUNNER_TEMP/docket-cut-v1.0.0-rc1.tar.gz" ./scripts/smoke-rc1.sh

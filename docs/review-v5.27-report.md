@@ -265,4 +265,4 @@ resume POC / 动态超时 / 历史「仅失败」筛选 / L-11 APK 真机构建�
 
 **审核时间**：2026-07-22
 
-**报告路径**：`e:\Qin\ai\new_docket_cut\docs\review-v5.27-report.md`
+**报告路径**：`{repo}\docs\review-v5.27-report.md`

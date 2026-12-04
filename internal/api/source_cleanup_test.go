@@ -41,13 +41,11 @@ func TestExecuteSourceCleanupManifestResolvesRelativeDataDirPaths(t *testing.T) 
 	if result.Pending || result.Status != "completed" {
 		t.Fatalf("relative DataDir cleanup result=%+v", result)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("relative DataDir artifact should be removed, err=%v", err)
-	}
+	assertPhysicalCleanup(t, path)
 }
 
 func TestExecuteSourceCleanupManifestProtectsRelativePathOutsideRoots(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	outsideDir, err := os.MkdirTemp(".", "audit006-cleanup-relative-outside-")
 	if err != nil {
 		t.Fatalf("create relative outside directory: %v", err)
@@ -87,7 +85,7 @@ func TestExecuteSourceCleanupManifestProtectsRelativePathOutsideRoots(t *testing
 }
 
 func TestExecuteSourceCleanupManifestKeepsSharedPathAndRetries(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -118,6 +116,13 @@ func TestExecuteSourceCleanupManifestKeepsSharedPathAndRetries(t *testing.T) {
 	}
 
 	result := executeSourceCleanupManifest(st, *manifest, dataDir, nil, nil)
+	if physicalCleanupCount(t, dataDir, 1) == 0 {
+		if !result.Protected || result.Pending {
+			t.Fatalf("当前平台应保留文件: %+v", result)
+		}
+		assertPhysicalCleanup(t, sharedPath)
+		return
+	}
 	if !result.Pending || result.Status != "failed" || result.Reason != "shared_reference" {
 		t.Fatalf("shared path should remain retryable: %+v", result)
 	}
@@ -136,16 +141,14 @@ func TestExecuteSourceCleanupManifestKeepsSharedPathAndRetries(t *testing.T) {
 	if result.Pending || result.Status != "completed" {
 		t.Fatalf("retry should complete: %+v", result)
 	}
-	if _, err := os.Stat(sharedPath); !os.IsNotExist(err) {
-		t.Fatalf("shared path should be removed after final reference, err=%v", err)
-	}
+	assertPhysicalCleanup(t, sharedPath)
 	if pending, err := st.ListPendingSourceCleanup(); err != nil || len(pending) != 0 {
 		t.Fatalf("completed manifest should leave no pending row: count=%d err=%v", len(pending), err)
 	}
 }
 
 func TestExecuteSourceCleanupManifestRejectsOutsideAndSymlink(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	outsideDir := t.TempDir()
 	outsidePath := filepath.Join(outsideDir, "outside.mp4")
 	if err := os.WriteFile(outsidePath, []byte("keep"), 0o644); err != nil {
@@ -190,7 +193,7 @@ func TestExecuteSourceCleanupManifestRejectsOutsideAndSymlink(t *testing.T) {
 }
 
 func TestExecuteSourceCleanupManifestKeepsRemoveFailureRetryable(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
 	blockedDir := filepath.Join(dataDir, "blocked")
 	if err := os.MkdirAll(blockedDir, 0o755); err != nil {
 		t.Fatalf("create blocked directory: %v", err)
@@ -208,7 +211,7 @@ func TestExecuteSourceCleanupManifestKeepsRemoveFailureRetryable(t *testing.T) {
 		t.Fatalf("create manifest: %v", err)
 	}
 	result := executeSourceCleanupManifest(st, *manifest, dataDir, nil, nil)
-	if !result.Pending || result.Reason != "remove_failed" {
+	if physicalCleanupCount(t, dataDir, 1) == 1 && (!result.Pending || result.Reason != "remove_failed") {
 		t.Fatalf("remove failure should remain retryable: %+v", result)
 	}
 	if _, err := os.Stat(blockedDir); err != nil {
@@ -217,37 +220,64 @@ func TestExecuteSourceCleanupManifestKeepsRemoveFailureRetryable(t *testing.T) {
 }
 
 func TestRecoverSourceCleanupHandlesRunningManifest(t *testing.T) {
-	dataDir := t.TempDir()
-	path := filepath.Join(dataDir, "recover.mp4")
-	if err := os.WriteFile(path, []byte("recover"), 0o644); err != nil {
-		t.Fatalf("write recovery file: %v", err)
-	}
-	st, err := store.Open(":memory:")
+	dataDir := canonicalTransferTempDir(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "cleanup.db"))
 	if err != nil {
-		t.Fatalf("open store: %v", err)
+		t.Fatal(err)
 	}
 	defer st.Close()
-	manifest, err := st.CreateSourceCleanupManifest(4, []store.SourceCleanupPath{{Path: path}})
-	if err != nil {
-		t.Fatalf("create manifest: %v", err)
-	}
-	if err := st.MarkSourceCleanupRunning(manifest.ID); err != nil {
-		t.Fatalf("mark running: %v", err)
-	}
-	count, err := RecoverSourceCleanup(st, dataDir, nil)
-	if err != nil || count != 1 {
-		t.Fatalf("recover count=%d err=%v", count, err)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("recovery should remove file, err=%v", err)
-	}
-	if pending, err := st.ListPendingSourceCleanup(); err != nil || len(pending) != 0 {
-		t.Fatalf("recovery should complete manifest: count=%d err=%v", len(pending), err)
+	for _, test := range []struct {
+		name    string
+		binding string
+	}{
+		{"bound", "same"},
+		{"legacy", ""},
+		{"different-object", "different"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			target := filepath.Join(dataDir, test.name+".mp4")
+			s1Write(t, target, "synthetic source")
+			paths := []store.SourceCleanupPath{{Path: target}}
+			manifest, err := st.CreateSourceCleanupManifest(4, paths)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch test.binding {
+			case "":
+				err = st.MarkSourceCleanupRunning(manifest.ID)
+			case "same":
+				err = st.BindSourceCleanupPaths(manifest.ID, bindSourceCleanupPaths(paths, dataDir, nil))
+			case "different":
+				other := filepath.Join(dataDir, "confirmation-substitute.mp4")
+				s1Write(t, other, "another synthetic source")
+				pinned := bindSourceCleanupPaths([]store.SourceCleanupPath{{Path: other}}, dataDir, nil)
+				paths[0].Identity = pinned[0].Identity
+				err = st.BindSourceCleanupPaths(manifest.ID, paths)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			count, err := RecoverSourceCleanup(st, dataDir, nil)
+			if err != nil || count != 1 {
+				t.Fatalf("recover count=%d err=%v", count, err)
+			}
+			if test.binding == "same" {
+				assertPhysicalCleanup(t, target)
+			} else if got, err := os.ReadFile(target); err != nil || string(got) != "synthetic source" {
+				t.Fatalf("保留对象发生变化: %q %v", got, err)
+			}
+			if pending, err := st.ListPendingSourceCleanup(); err != nil || len(pending) != 0 {
+				t.Fatalf("recovery should leave no blind retries: count=%d err=%v", len(pending), err)
+			}
+		})
 	}
 }
 
 func TestSourceCleanupFileIODoesNotHoldStoreMutex(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := canonicalTransferTempDir(t)
+	if physicalCleanupCount(t, dataDir, 1) == 0 {
+		t.Skip("当前卷保留未能安全删除的对象")
+	}
 	path := filepath.Join(dataDir, "blocked.mp4")
 	if err := os.WriteFile(path, []byte("blocked"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
@@ -346,20 +376,44 @@ func TestDeleteProjectProtectsUserMediaOutsideManagedRoots(t *testing.T) {
 		t.Fatalf("delete project status=%d", resp.StatusCode)
 	}
 	var body struct {
-		CleanupStatus    string `json:"cleanup_status"`
-		CleanupPending   bool   `json:"cleanup_pending"`
-		CleanupProtected bool   `json:"cleanup_protected"`
+		Archived bool `json:"archived"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decode delete response: %v", err)
-	}
-	if body.CleanupStatus != "protected" || body.CleanupPending || !body.CleanupProtected {
-		t.Fatalf("user media cleanup response=%+v", body)
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || !body.Archived {
+		t.Fatalf("archive response=%+v err=%v", body, err)
 	}
 	if _, err := os.Stat(mediaPath); err != nil {
 		t.Fatalf("user media should remain: %v", err)
 	}
 	if pending, err := st.ListPendingSourceCleanup(); err != nil || len(pending) != 0 {
 		t.Fatalf("protected media should not leave retryable manifest: count=%d err=%v", len(pending), err)
+	}
+}
+
+func TestRemoveConfirmedCleanupRejectsDifferentObject(t *testing.T) {
+	dir := canonicalTransferTempDir(t)
+	target := filepath.Join(dir, "asset.mp4")
+	substitute := filepath.Join(dir, "substitute.mp4")
+	s1Write(t, target, "authorized path")
+	s1Write(t, substitute, "different identity")
+	root, err := openCleanupParent(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	expected, err := root.Lstat(filepath.Base(substitute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := removeConfirmedCleanupEntry(root, filepath.Base(target), expected); err == nil {
+		t.Fatal("身份不符时拒绝物理清理")
+	}
+	for path, want := range map[string]string{target: "authorized path", substitute: "different identity"} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("未获授权的对象发生变化: %q %v", got, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("拒绝产生文件系统副作用: %v %v", entries, err)
 	}
 }

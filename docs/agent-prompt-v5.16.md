@@ -2,7 +2,7 @@
 
 # Agent 任务：new_docket_cut v5.16 — P-07 导出体验增强
 
-工作区：`E:\Qin\ai\new_docket_cut`  
+工作区：`{repo}`  
 语言：中文注释 / 中文用户文案 / 中文 commit message  
 **agent-workflow**：`using-agent-skills` 阶段路由 + `codex-engineering-workflows` → **feature-addition**（`references/feature-addition.md`）  
 Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；连接失败回退 `cursor-grok-4.5-high` → `composer-2.5-fast`；禁止对同一失败模型空转重试。
@@ -11,10 +11,10 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；连接失败回退 `c
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/feature-addition.md`
-3. `C:\Users\huang\.claude\skills\spec-driven-development\SKILL.md`
-4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/feature-addition.md`
+3. `C:\Users\{user}\.claude\skills\spec-driven-development\SKILL.md`
+4. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`
 5. Superpowers `verification-before-completion`
 6. 项目基线：`AGENTS.md` / `CLAUDE.md` / `docs/superpowers/plans/2026-07-20-v5.14-p07-export-cancel-recovery-research.md` **§11.2**
 7. 上轮验收：`docs/review-v5.15-docker-e2e.md` / `docs/review-v5.15-progress-drift.md` / `docs/review-v5.15-adversarial.md`

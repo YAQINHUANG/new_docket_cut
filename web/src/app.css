@@ -111,6 +111,29 @@
 *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-serif; color: var(--color-text); }
 #root { display: flex; justify-content: center; width: 100%; min-width: 0; }
+.app-insecure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 100dvh;
+}
+.connection-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(100%, max(384px, calc(100vh * 384 / 792)));
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+}
+.connection-notice p { margin: 0; }
+.connection-notice button { flex: none; }
 /* v5.36 CQ-1: container-type: inline-size 让 .phone 容器成为 container query 的查询容器，
    使 @container (max-width: 768px) 基于容器宽度而非 viewport 宽度求值。
    兼容性：Chrome 105+ / Safari 16+ / Edge 105+ 支持 CSS Containment Module Level 3。
@@ -123,6 +146,7 @@ body { margin: 0; background: var(--color-bg); font-family: system-ui, sans-seri
   min-height: min(100vh, max(792px, calc(100vw * 792 / 384)));
   background: var(--color-surface); color: var(--color-text); padding: 12px;
 }
+.app-insecure > .phone { min-height: 0; }
 button { min-height: 44px; min-width: 44px; font-size: 16px; }
 input { min-height: 44px; font-size: 16px; width: 100%; }
 select { min-height: 44px; font-size: 16px; }
@@ -143,4 +167,31 @@ select { min-height: 44px; font-size: 16px; }
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.preview-settings {
+  position: relative;
+  z-index: 2;
+}
+.preview-settings > summary {
+  padding: 10px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.preview-quality-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+.preview-settings-menu {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  width: min(220px, 60vw);
+  padding: 8px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
 }

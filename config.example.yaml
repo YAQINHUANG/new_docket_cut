@@ -30,11 +30,12 @@ server:
   # 转移功能：用户可通过 POST /api/storage/transfer 或前端 StoragePanel「转移到 HDD」按钮
   #   将 proxy/strip/waveform/frames 类别转移到 target_dir
   #   - target_dir 必须是绝对路径且不在 data_dir 之内
-  #   - 跨磁盘 os.Rename 失败时回退 copyFile+os.Remove（v5.12.1 添加 Sync+Close 错误检查）
-  #   - 转移后 DB 中 proxy_path/proxy480/strip_dir/waveform_path 自动事务化更新到新路径
+  #   - 同盘和跨盘均先在目标盘暂存副本，校验完整性后不覆盖发布
+  #   - 数据库事务切换引用后才释放无引用的旧文件，未收尾记录会在重启时恢复
   #   - 转移是用户主动触发（符合 P-06「手动清理」语义），转移非删除，文件保留在 target_dir
   # === v5.12.1 P0 修复：外部存储目录白名单 ===
   # external_storage_dirs：列出允许转移目标目录的绝对路径白名单（如 HDD 挂载点）。
+  # 使用实际目录路径。根及中间组件不得经由符号链接或 Windows 目录联接。
   # 配置后：
   #   1. storageTransferHandler 校验 target_dir 必须在 external_storage_dirs 之内（防任意目录写入）
   #   2. serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与 external_storage_dirs
@@ -45,12 +46,12 @@ server:
   # 例如：external_storage_dirs: ["/mnt/hdd/video_editor"]
 auth:
   username: "admin"
-  # P1-SEC-1: 占位符，部署前必须用 `go run ./cmd/hashpw <your-password>` 重新生成
+  # 按 docs/install 生成哈希，把下面引号内的占位文字替换成哈希
   password_hash: "REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw"
 ffmpeg:
   bin: "ffmpeg"
   ffprobe: "ffprobe"
-  vcodec: "libx264"    # 软编码(默认)；有 QSV 硬解时可改为 h264_qsv
+  vcodec: "auto"       # 自动检查 Intel 显卡，必要时改用软件编码
 project:
   default_fps: 30
 llm:

@@ -63,8 +63,8 @@ v5.23 收尾 v5.22 5 维度审核登记的 8 项 P2 defer（P2-NEW-1 / P2-NEW-2 
 
 | ID | 代码位置 | 事实 | 影响 | 复现依据 | 修复建议 | 验证方法 |
 |----|----------|------|------|----------|----------|----------|
-| P2-CORR-1 | `internal/api/ai_plan_async_test.go:403, 412, 414` | TestPanicPathLastErrorTruncationBoundary500 测试的注释和 Fatalf 错误消息字符串存在算术不一致。Line 348 正确指出 `"internal panic: "` 是 16 字符（`i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格`），line 351 正确计算 `500 - 16 = 484`，line 352 正确使用 `strings.Repeat("B", 484)`。但 line 403 注释写 `"internal panic: " + 485 'B' = 500 字符`（16+485=501≠500），line 412 注释写 `prefix 15 + message 485`（prefix 实际是 16），line 414 Fatalf 字符串写 `prefix 15 + msg 485`。 | 测试实际逻辑正确（boundaryMsg=484 → panicMsg=16+484=500 → `len > 500` 为 false 不截断 → 断言 `len != 500` 通过），测试会通过。但注释和错误消息误导未来维护者，且与同函数 line 348 的「非 15 字符」声明自相矛盾，可能在后续修改时引入真实 bug。 | 阅读对比 line 348/351/352（正确：16 字符/484）与 line 403/412/414（错误：485/prefix 15）。 | 将 line 403 的 `485 'B'` 改为 `484 'B'`；将 line 412 注释改为 `prefix 16 + message 484`；将 line 414 Fatalf 字符串改为 `prefix 16 + msg 484`。 | `cd e:\Qin\ai\new_docket_cut && go test -tags test ./internal/api/ -run TestPanicPathLastErrorTruncationBoundary500 -v`（修复前后均应 PASS，但修复后注释与代码一致） |
-| P2-CORR-2（既有问题，非 v5.23 引入） | `internal/api/api.go:6029-6034` | runAIPlanGeneration 的 marshal 失败路径在调用 UpdateAIPlanResult 前未检查 shutdownCtx。v5.23 P2-NEW-2 修复了 panic 路径的 shutdownCtx 检查（line 5978-5981），LLM 错误路径有检查（line 6004-6007），成功路径有检查（line 6024-6027），但 marshal 失败路径（line 6029-6034）缺失。理论上存在 TOCTOU 竞态：success-path 检查通过后、marshal 失败前 shutdownCtx 被取消，UpdateAIPlanResult 可能在已关 DB 上调用，触发 `sql: database is closed` 二次 panic。 | 竞态窗口极小（marshal 是微秒级同步操作），实际触发概率低。但与 v5.23 P2-NEW-2 的「与其他 3 处路径一致」目标不符——4 处路径中仅 marshal 失败路径缺检查，P2-NEW-2 修复后变为「3 处有检查 + 1 处无检查」的不对称状态。 | 对比 line 6029-6034（无 shutdownCtx 检查）与 line 5978-5981 / 6004-6007 / 6024-6027（有检查）。 | 在 marshal 失败分支内、UpdateAIPlanResult 调用前补充 shutdownCtx 检查（与 panic 路径 line 5978-5981 模式一致）。 | `cd e:\Qin\ai\new_docket_cut && go test -tags test ./internal/api/ -run TestRunAIPlanGeneration -v` |
+| P2-CORR-1 | `internal/api/ai_plan_async_test.go:403, 412, 414` | TestPanicPathLastErrorTruncationBoundary500 测试的注释和 Fatalf 错误消息字符串存在算术不一致。Line 348 正确指出 `"internal panic: "` 是 16 字符（`i-n-t-e-r-n-a-l-空格-p-a-n-i-c-:-空格`），line 351 正确计算 `500 - 16 = 484`，line 352 正确使用 `strings.Repeat("B", 484)`。但 line 403 注释写 `"internal panic: " + 485 'B' = 500 字符`（16+485=501≠500），line 412 注释写 `prefix 15 + message 485`（prefix 实际是 16），line 414 Fatalf 字符串写 `prefix 15 + msg 485`。 | 测试实际逻辑正确（boundaryMsg=484 → panicMsg=16+484=500 → `len > 500` 为 false 不截断 → 断言 `len != 500` 通过），测试会通过。但注释和错误消息误导未来维护者，且与同函数 line 348 的「非 15 字符」声明自相矛盾，可能在后续修改时引入真实 bug。 | 阅读对比 line 348/351/352（正确：16 字符/484）与 line 403/412/414（错误：485/prefix 15）。 | 将 line 403 的 `485 'B'` 改为 `484 'B'`；将 line 412 注释改为 `prefix 16 + message 484`；将 line 414 Fatalf 字符串改为 `prefix 16 + msg 484`。 | `cd {repo} && go test -tags test ./internal/api/ -run TestPanicPathLastErrorTruncationBoundary500 -v`（修复前后均应 PASS，但修复后注释与代码一致） |
+| P2-CORR-2（既有问题，非 v5.23 引入） | `internal/api/api.go:6029-6034` | runAIPlanGeneration 的 marshal 失败路径在调用 UpdateAIPlanResult 前未检查 shutdownCtx。v5.23 P2-NEW-2 修复了 panic 路径的 shutdownCtx 检查（line 5978-5981），LLM 错误路径有检查（line 6004-6007），成功路径有检查（line 6024-6027），但 marshal 失败路径（line 6029-6034）缺失。理论上存在 TOCTOU 竞态：success-path 检查通过后、marshal 失败前 shutdownCtx 被取消，UpdateAIPlanResult 可能在已关 DB 上调用，触发 `sql: database is closed` 二次 panic。 | 竞态窗口极小（marshal 是微秒级同步操作），实际触发概率低。但与 v5.23 P2-NEW-2 的「与其他 3 处路径一致」目标不符——4 处路径中仅 marshal 失败路径缺检查，P2-NEW-2 修复后变为「3 处有检查 + 1 处无检查」的不对称状态。 | 对比 line 6029-6034（无 shutdownCtx 检查）与 line 5978-5981 / 6004-6007 / 6024-6027（有检查）。 | 在 marshal 失败分支内、UpdateAIPlanResult 调用前补充 shutdownCtx 检查（与 panic 路径 line 5978-5981 模式一致）。 | `cd {repo} && go test -tags test ./internal/api/ -run TestRunAIPlanGeneration -v` |
 
 ### 3.4 已验证正确的重点关注项
 
@@ -98,25 +98,25 @@ v5.23 收尾 v5.22 5 维度审核登记的 8 项 P2 defer（P2-NEW-1 / P2-NEW-2 
 
 ### 4.1 已审核文件（绝对路径）
 
-- `e:\Qin\ai\new_docket_cut\internal\store\store.go`（行 2150-2198, 2200-2202）
-- `e:\Qin\ai\new_docket_cut\internal\api\api.go`（行 5940-6039）
-- `e:\Qin\ai\new_docket_cut\internal\store\store_test_helpers.go`（全文 1-23）
-- `e:\Qin\ai\new_docket_cut\internal\api\ai_plan_cleanup_test.go`（全文 1-340）
-- `e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go`（行 300-416）
-- `e:\Qin\ai\new_docket_cut\web\src\EditorPage.test.tsx`（行 775-825）
-- `e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md`（行 55-72）
-- `e:\Qin\ai\new_docket_cut\web\vite.config.ts`（全文 1-17）
-- `e:\Qin\ai\new_docket_cut\AGENTS.md`（行 145-161）
+- `{repo}\internal\store\store.go`（行 2150-2198, 2200-2202）
+- `{repo}\internal\api\api.go`（行 5940-6039）
+- `{repo}\internal\store\store_test_helpers.go`（全文 1-23）
+- `{repo}\internal\api\ai_plan_cleanup_test.go`（全文 1-340）
+- `{repo}\internal\api\ai_plan_async_test.go`（行 300-416）
+- `{repo}\web\src\EditorPage.test.tsx`（行 775-825）
+- `{repo}\docs\perf\abortcontroller-cpu-benchmark.md`（行 55-72）
+- `{repo}\web\vite.config.ts`（全文 1-17）
+- `{repo}\AGENTS.md`（行 145-161）
 
 ### 4.2 参考文件
 
-- `e:\Qin\ai\new_docket_cut\docs\superpowers\audit-checklist.md`（方法论）
-- `e:\Qin\ai\new_docket_cut\go.mod`（Go 版本 1.26.3，支持 `//go:build`）
-- `e:\Qin\ai\new_docket_cut\web\src\EditorPage.tsx`（行 1151-1157，deadline 逻辑验证）
+- `{repo}\docs\superpowers\audit-checklist.md`（方法论）
+- `{repo}\go.mod`（Go 版本 1.26.3，支持 `//go:build`）
+- `{repo}\web\src\EditorPage.tsx`（行 1151-1157，deadline 逻辑验证）
 
 ### 4.3 报告输出路径
 
-- `e:\Qin\ai\new_docket_cut\docs\review-v5.23-adversarial-correctness.md`
+- `{repo}\docs\review-v5.23-adversarial-correctness.md`
 
 ---
 
@@ -125,7 +125,7 @@ v5.23 收尾 v5.22 5 维度审核登记的 8 项 P2 defer（P2-NEW-1 / P2-NEW-2 
 ### 5.1 Go 测试（需 `-tags test` 激活 SEC-22-1 build tag）
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/store/ -run TestCleanupOldAIPlans -v
 go test -tags test ./internal/api/ -run TestCleanupAIPlansEndpoint -v
 go test -tags test ./internal/api/ -run TestCleanupOldAIPlansExact10000Boundary -v
@@ -137,14 +137,14 @@ go test -tags test ./... -short
 ### 5.2 前端测试
 
 ```bash
-cd e:\Qin\ai\new_docket_cut\web
+cd {repo}\web
 npx vitest run src/EditorPage.test.tsx
 ```
 
 ### 5.3 编译完整性验证（SEC-22-1）
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go build ./...                    # 生产构建：store_test_helpers.go 应被排除
 go vet ./...                      # 静态检查
 go test -tags test ./... -short   # 测试构建：store_test_helpers.go 应被包含
@@ -153,7 +153,7 @@ go test -tags test ./... -short   # 测试构建：store_test_helpers.go 应被�
 ### 5.4 P2-CORR-1 修复后验证
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test -tags test ./internal/api/ -run TestPanicPathLastErrorTruncationBoundary500 -v
 # 期望：PASS，且注释/错误消息文本与 line 348/351/352 一致（16 字符 / 484 'B'）
 ```

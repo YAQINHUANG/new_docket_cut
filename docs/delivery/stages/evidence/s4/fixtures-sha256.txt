@@ -1,0 +1,2 @@
+87ba11bd5e502a49e3b985e376ee45f9db13791662d07ee9b2eb821411bae8e6  /tmp/newcut-s4/stage-upgrade/fixtures/S4-long.mp4
+3faf1e192e6460c67c06d3a11d9f7f874a319a96d4824920980cfb2ade9d4be2  /tmp/newcut-s4/stage-upgrade/fixtures/S4-short.mp4

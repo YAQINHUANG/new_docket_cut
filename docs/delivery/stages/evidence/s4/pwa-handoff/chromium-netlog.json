@@ -1,0 +1,4627 @@
+[
+  {
+    "run": "baseline-direct",
+    "report": "before-initial.json",
+    "exit": 1,
+    "rawReportSHA256": "9e35a8a520f6e92cc643df94c0d01f24ce479f6765ba70bbc476b3559b3ff909",
+    "rawNetLogSHA256": "ed22926855c613a2558b44bba5c9f286266765a65409a747476dea099a009401",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 66,
+        "started": "319311",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "319312",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "319312",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 213,
+        "started": "331445",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "331446",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "331447",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Sun, 29 Nov 2026 16:49:51 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 232,
+        "started": "331717",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "331718",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "331718",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7140",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 362,
+        "started": "334061",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 417,
+        "started": "335787",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "335788",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          },
+          {
+            "time": "335788",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 448,
+        "started": "345342",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "345342",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "345343",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 907852",
+              "Content-Range: bytes 0-907851/907852",
+              "Last-Modified: Sun, 29 Nov 2026 16:50:10 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 470,
+        "started": "346165",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "346167",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "346169",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Sun, 29 Nov 2026 16:49:51 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 474,
+        "started": "346165",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "346167",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "346169",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Sun, 29 Nov 2026 16:50:10 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 478,
+        "started": "346166",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 479,
+        "started": "346166",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "346170",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-127",
+              "If-Modified-Since: Sun, 29 Nov 2026 16:50:10 GMT"
+            ]
+          },
+          {
+            "time": "346172",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Last-Modified: Sun, 29 Nov 2026 16:50:10 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 487,
+        "started": "346195",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 12,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 488,
+        "started": "346196",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 489,
+        "started": "346197",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 490,
+        "started": "346197",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      }
+    ]
+  },
+  {
+    "run": "baseline-direct-strict",
+    "report": "before-stops-at-offline.json",
+    "exit": 1,
+    "rawReportSHA256": "b01c6e63525040404b0b646bd321cc59a7420f50e0656e58271190f081e98849",
+    "rawNetLogSHA256": "fa7a77be8a346bb641643491e77dcb8fa74f8b7bb5279af67f84859792798a79",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 66,
+        "started": "481209",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "481209",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "481209",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 213,
+        "started": "493275",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "493275",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "493276",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 406,
+        "started": "493527",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "493527",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "493528",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7140",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 489,
+        "started": "496756",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "496756",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          },
+          {
+            "time": "496760",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 539,
+        "started": "497874",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 12,
+        "cacheWrites": 0
+      }
+    ]
+  },
+  {
+    "run": "baseline-boundaries",
+    "report": "before.json",
+    "exit": 1,
+    "rawReportSHA256": "3122bdbc09c0ca370e75f28aa2da67ed7d379c09b3178492dc51507dfc6eaa9a",
+    "rawNetLogSHA256": "aefa94c77646b5d74d0bf4f102b22aa4fa41ba9742ab54bc0ee3c31b6195b990",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 73,
+        "started": "573614",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "573614",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "573615",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 224,
+        "started": "607442",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "607444",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "607448",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 414,
+        "started": "607755",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "607760",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "607761",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7140",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 547,
+        "started": "610091",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 12,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 588,
+        "started": "610590",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "610594",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          },
+          {
+            "time": "610595",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 607,
+        "started": "611897",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "611897",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          },
+          {
+            "time": "611898",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 641,
+        "started": "624765",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "624766",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "624767",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 907852",
+              "Content-Range: bytes 0-907851/907852",
+              "Last-Modified: Sun, 29 Nov 2026 16:54:49 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 663,
+        "started": "628088",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 12,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 664,
+        "started": "628089",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "628090",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "628106",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 668,
+        "started": "628106",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "628170",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "628171",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 669,
+        "started": "628106",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 677,
+        "started": "628312",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 679,
+        "started": "628312",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 15,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 680,
+        "started": "628318",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 682,
+        "started": "628318",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 723,
+        "started": "629528",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "629528",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "629551",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7140",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 754,
+        "started": "629882",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "629898",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "629908",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 760,
+        "started": "629883",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "629903",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "629908",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 766,
+        "started": "629890",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "629910",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "629910",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 767,
+        "started": "629890",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "629910",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "629918",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 839,
+        "started": "631481",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "631481",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "631485",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 844,
+        "started": "631485",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 15,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 845,
+        "started": "631500",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "631501",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "631501",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 847,
+        "started": "631500",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 863,
+        "started": "631573",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "631574",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "631590",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 867,
+        "started": "631573",
+        "loadFlags": 73728,
+        "events": [
+          {
+            "time": "631574",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": []
+          },
+          {
+            "time": "631590",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 871,
+        "started": "631573",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 872,
+        "started": "631574",
+        "loadFlags": 73728,
+        "events": [],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 939,
+        "started": "633759",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "633760",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          },
+          {
+            "time": "633764",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1336,
+        "started": "645352",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "645353",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "645361",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7140",
+              "Etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "proxy-final",
+    "report": "proxy-http-only-first.json",
+    "exit": 1,
+    "rawReportSHA256": "68a4ed7a1a0b9aa5ce9cad8b24e2dc9db1ac6b5b91b91f393bad6c371955d721",
+    "rawNetLogSHA256": "182811c0595e126b497246f2a0f84a2c37fd2492a1098b0bcd000d6dd253dcba",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 73,
+        "started": "629691",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "629692",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "629695",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7140",
+              "etag: \"afe62f40cd41081f5755a291f25ef3a270efa2c345c8fa251e0751c3d0dd9c7e\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "proxy-verified",
+    "report": "proxy-http-only-second.json",
+    "exit": 1,
+    "rawReportSHA256": "f95296dd162a5888b0299329b51b134a17066f99e857ecb86c118e57bd23870f",
+    "rawNetLogSHA256": "a54b79ba229a026457e65ee0d9016cc215362997f571f2eb6da34b9693ec5b5c",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 74,
+        "started": "704720",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "704720",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "704730",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 6618",
+              "last-modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "direct-final",
+    "report": "direct-before-proxy-instrumentation.json",
+    "exit": 0,
+    "rawReportSHA256": "850e31688c39bb0ddb1692c16dc82aacd545bfb7fe481cd2e386e989f645b277",
+    "rawNetLogSHA256": "a05b3121e0f41ae96d9bbc4a01654d2c445d3b2796386ab18f877ffa92a05a43",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 71,
+        "started": "628688",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "628688",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "628689",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 225,
+        "started": "684708",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "684708",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "684709",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 418,
+        "started": "685238",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "685239",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "685248",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 545,
+        "started": "688818",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "688819",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "688820",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 552,
+        "started": "689028",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 603,
+        "started": "690280",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "690280",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "690281",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 678,
+        "started": "722421",
+        "loadFlags": 204818,
+        "events": [
+          {
+            "time": "722421",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "722423",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 696,
+        "started": "725309",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "725313",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "725333",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 699,
+        "started": "725309",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "725313",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "725333",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 702,
+        "started": "725310",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "725313",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "725326",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 709,
+        "started": "725311",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "725317",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "725332",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 715,
+        "started": "725454",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 716,
+        "started": "725454",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 717,
+        "started": "725459",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 718,
+        "started": "725459",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 754,
+        "started": "726628",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "726649",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "726650",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 788,
+        "started": "726888",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "726891",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "726900",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 793,
+        "started": "726888",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "726891",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "726902",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 798,
+        "started": "726889",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "726891",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "726891",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 804,
+        "started": "726890",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "726891",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "726902",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 863,
+        "started": "727678",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727678",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "727679",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 867,
+        "started": "727679",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727679",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "727685",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 871,
+        "started": "727682",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727686",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "727687",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 874,
+        "started": "727684",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727687",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "727688",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 889,
+        "started": "727713",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727713",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "727714",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 892,
+        "started": "727719",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727719",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "727720",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 895,
+        "started": "727719",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727720",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "727725",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 898,
+        "started": "727720",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "727720",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "727727",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1069,
+        "started": "729660",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "729660",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "729664",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1389,
+        "started": "736116",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "736117",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "736120",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "release-direct",
+    "report": "direct-before-first-nav-record-fix.json",
+    "exit": 0,
+    "rawReportSHA256": "191db5d6afc1bed1e18c9a67027cede520efa917e0c867cfdee4ae8bc101416f",
+    "rawNetLogSHA256": "4857e6f4d77f8e81917d6d328bc3ee4c3ad61bca3e8bb4fee33f54dbc93cbdcf",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 73,
+        "started": "849087",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "849087",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "849089",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 224,
+        "started": "882409",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "882410",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "882416",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 417,
+        "started": "883092",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "883093",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "883096",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 543,
+        "started": "885987",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 549,
+        "started": "886016",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "886016",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "886017",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 597,
+        "started": "887208",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "887208",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "887209",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 661,
+        "started": "910464",
+        "loadFlags": 204818,
+        "events": [
+          {
+            "time": "910464",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "910465",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 679,
+        "started": "911556",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911562",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "911568",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 682,
+        "started": "911557",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911568",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "911571",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 685,
+        "started": "911561",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911570",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "911573",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 688,
+        "started": "911561",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911575",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "911578",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 698,
+        "started": "911625",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 699,
+        "started": "911628",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 700,
+        "started": "911655",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 701,
+        "started": "911658",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 730,
+        "started": "912151",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "912151",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "912157",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 768,
+        "started": "912398",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912399",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912405",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 771,
+        "started": "912404",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912405",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912407",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 774,
+        "started": "912404",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912407",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912409",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 777,
+        "started": "912404",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912410",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912412",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 841,
+        "started": "913151",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913152",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "913154",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 844,
+        "started": "913152",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913153",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "913155",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 847,
+        "started": "913154",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913155",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "913155",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 853,
+        "started": "913157",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913159",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "913159",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 866,
+        "started": "913178",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913178",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "913180",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 869,
+        "started": "913178",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913179",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "913180",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 872,
+        "started": "913178",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913180",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "913181",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 875,
+        "started": "913180",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "913181",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "913182",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1158,
+        "started": "915065",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "915065",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "915067",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1388,
+        "started": "917969",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "917969",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "917970",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "release-proxy",
+    "report": "proxy-before-first-nav-record-fix.json",
+    "exit": 0,
+    "rawReportSHA256": "48a39f702261ee6ce7f809b25d5d6f30ef96a3f3ead1470c8c3b11ecb42aa6f2",
+    "rawNetLogSHA256": "20803b09bbe6a795c4a8752ee2223c84f915c12c3a3acc6ea77e1dc209f435e2",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 73,
+        "started": "848770",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "848771",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "848775",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 6618",
+              "last-modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 236,
+        "started": "882486",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "882492",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "882503",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 713546",
+              "content-range: bytes 0-713545/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 429,
+        "started": "883080",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "883081",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "883084",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 545,
+        "started": "886094",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "886094",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "886096",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 550,
+        "started": "886140",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 601,
+        "started": "887299",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "887300",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "887302",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 665,
+        "started": "910136",
+        "loadFlags": 204818,
+        "events": [
+          {
+            "time": "910137",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "910150",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Sun, 29 Nov 2026 16:59:34 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 691,
+        "started": "911301",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911305",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "911316",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 696,
+        "started": "911303",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911305",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "911320",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 701,
+        "started": "911304",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911305",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "911327",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 706,
+        "started": "911307",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "911307",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "911328",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 712,
+        "started": "911382",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 713,
+        "started": "911382",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 714,
+        "started": "911384",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 715,
+        "started": "911390",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 742,
+        "started": "911762",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "911762",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "911765",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 779,
+        "started": "911998",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912000",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912006",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 782,
+        "started": "911999",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912001",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912007",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 790,
+        "started": "912005",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912007",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912020",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 795,
+        "started": "912008",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912008",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912020",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 852,
+        "started": "912825",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912825",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912830",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 856,
+        "started": "912826",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912829",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912832",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 859,
+        "started": "912827",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912831",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912839",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 864,
+        "started": "912830",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912832",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912838",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 880,
+        "started": "912856",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912861",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912875",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 883,
+        "started": "912857",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912861",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "912871",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 886,
+        "started": "912858",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912862",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912871",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 893,
+        "started": "912860",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "912862",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "912870",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1128,
+        "started": "914478",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "914478",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "914485",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1396,
+        "started": "917283",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "917283",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "917286",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "handoff-direct",
+    "report": "direct.json",
+    "exit": 0,
+    "rawReportSHA256": "77710288de07ec6f625fb86ea5af10ce0ac43bb36e95adba7237651a8653a83a",
+    "rawNetLogSHA256": "cd043b40e5de088bcd641def78de76d249c3a1349ef0abaaa1808f5621b2e3ae",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 66,
+        "started": "1009274",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1009274",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1009274",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 6618",
+              "Last-Modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 215,
+        "started": "1030329",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "1030331",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "1030337",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 713546",
+              "Content-Range: bytes 0-713545/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 405,
+        "started": "1030630",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1030631",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "1030632",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 524,
+        "started": "1033188",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 573,
+        "started": "1034386",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1034387",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "1034387",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 628,
+        "started": "1053409",
+        "loadFlags": 204818,
+        "events": [
+          {
+            "time": "1053409",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1053410",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Sun, 29 Nov 2026 17:01:58 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 646,
+        "started": "1055720",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1055720",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1055730",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 649,
+        "started": "1055724",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1055737",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1055753",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 656,
+        "started": "1055728",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1055737",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1055753",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 661,
+        "started": "1055729",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1055737",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1055753",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 667,
+        "started": "1055817",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 668,
+        "started": "1055817",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 669,
+        "started": "1055817",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 670,
+        "started": "1055818",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 701,
+        "started": "1056704",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1056706",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1056711",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 737,
+        "started": "1057067",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057070",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057072",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 744,
+        "started": "1057069",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057070",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057073",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 750,
+        "started": "1057074",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057083",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057085",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 753,
+        "started": "1057077",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057083",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057084",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 809,
+        "started": "1057789",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057789",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057791",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 812,
+        "started": "1057789",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057789",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057790",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 815,
+        "started": "1057790",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057790",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057796",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 818,
+        "started": "1057790",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057797",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057801",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "Content-Length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 837,
+        "started": "1057829",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057831",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057833",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 840,
+        "started": "1057836",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057836",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057853",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Content-Length: 907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 843,
+        "started": "1057836",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057837",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057851",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/713546",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 846,
+        "started": "1057850",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1057851",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1057856",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "Content-Length: 128",
+              "Content-Range: bytes 0-127/907852",
+              "Last-Modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1085,
+        "started": "1059733",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1059734",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "1059735",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "Cache-Control: no-cache",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1352,
+        "started": "1062499",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1062499",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1062501",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "Cache-Control: no-cache",
+              "Content-Length: 7156",
+              "Etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  },
+  {
+    "run": "handoff-proxy",
+    "report": "proxy.json",
+    "exit": 0,
+    "rawReportSHA256": "2b5ccf5956b188b3959057a1a4b5c411443fe8389a585ade57b510e566aa7184",
+    "rawNetLogSHA256": "fec5a6eef6e8b90a1cdde235557d78966b7e1251bed3b0a826f6c8bb2a786d1a",
+    "requests": [
+      {
+        "path": "/sw.js",
+        "source": 66,
+        "started": "1009302",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1009303",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1009305",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 6618",
+              "last-modified: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 225,
+        "started": "1030683",
+        "loadFlags": 204800,
+        "events": [
+          {
+            "time": "1030684",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Range: bytes=0-"
+            ]
+          },
+          {
+            "time": "1030686",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 713546",
+              "content-range: bytes 0-713545/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/sw.js",
+        "source": 418,
+        "started": "1030970",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1030971",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-Modified-Since: Sun, 29 Nov 2026 15:26:11 GMT"
+            ]
+          },
+          {
+            "time": "1030972",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 529,
+        "started": "1033441",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 554,
+        "started": "1033826",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1033826",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "1033827",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 581,
+        "started": "1035153",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1035153",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "1035156",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 642,
+        "started": "1057032",
+        "loadFlags": 204818,
+        "events": [
+          {
+            "time": "1057033",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1057053",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Sun, 29 Nov 2026 17:02:01 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 668,
+        "started": "1058198",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058209",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1058221",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 673,
+        "started": "1058199",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058211",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1058218",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 678,
+        "started": "1058199",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058212",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1058223",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 683,
+        "started": "1058202",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058212",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1058224",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 689,
+        "started": "1058264",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 690,
+        "started": "1058266",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 691,
+        "started": "1058267",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 692,
+        "started": "1058267",
+        "loadFlags": 73746,
+        "events": [],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 727,
+        "started": "1058681",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1058682",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1058688",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 754,
+        "started": "1058938",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058950",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1058954",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 760,
+        "started": "1058943",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058951",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1058955",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 765,
+        "started": "1058944",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058951",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1058955",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 770,
+        "started": "1058949",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1058951",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1058956",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 833,
+        "started": "1059534",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059535",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1059538",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 836,
+        "started": "1059534",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059538",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1059544",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 839,
+        "started": "1059535",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059540",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1059548",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 842,
+        "started": "1059537",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059540",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1059550",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 401 Unauthorized",
+              "content-length: 24"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 859,
+        "started": "1059566",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059570",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1059574",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 862,
+        "started": "1059566",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059571",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache"
+            ]
+          },
+          {
+            "time": "1059577",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "content-length: 907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/proxy/1.mp4",
+        "source": 865,
+        "started": "1059567",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059571",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1059585",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/713546",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/files/export/1.mp4",
+        "source": 868,
+        "started": "1059568",
+        "loadFlags": 73746,
+        "events": [
+          {
+            "time": "1059576",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: no-cache",
+              "Range: bytes=0-127"
+            ]
+          },
+          {
+            "time": "1059588",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 206 Partial Content",
+              "content-length: 128",
+              "content-range: bytes 0-127/907852",
+              "last-modified: Tue, 02 Jan 2024 00:00:00 GMT"
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1131,
+        "started": "1061497",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1061498",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0",
+              "If-None-Match: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          },
+          {
+            "time": "1061499",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 304 Not Modified",
+              "cache-control: no-cache",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 2,
+        "cacheWrites": 0
+      },
+      {
+        "path": "/sw.js",
+        "source": 1420,
+        "started": "1064466",
+        "loadFlags": 1,
+        "events": [
+          {
+            "time": "1064466",
+            "type": "HTTP_TRANSACTION_SEND_REQUEST_HEADERS",
+            "headers": [
+              "Cache-Control: max-age=0"
+            ]
+          },
+          {
+            "time": "1064467",
+            "type": "HTTP_TRANSACTION_READ_RESPONSE_HEADERS",
+            "headers": [
+              "HTTP/1.1 200 OK",
+              "cache-control: no-cache",
+              "content-length: 7156",
+              "etag: \"659fa266217dfc4cd6a8637ebad45bec2b58bc2821cdeb5f5f4c06041602d0af\""
+            ]
+          }
+        ],
+        "cacheReads": 0,
+        "cacheWrites": 1
+      }
+    ]
+  }
+]

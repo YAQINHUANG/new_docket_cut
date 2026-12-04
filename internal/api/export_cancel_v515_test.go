@@ -54,7 +54,9 @@ func loginAndCreateProject(t *testing.T, srv *httptest.Server) int64 {
 		t.Fatalf("create project: %v", err)
 	}
 	defer r.Body.Close()
-	var proj struct{ ID int64 `json:"id"` }
+	var proj struct {
+		ID int64 `json:"id"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&proj); err != nil {
 		t.Fatalf("decode project: %v", err)
 	}
@@ -220,9 +222,9 @@ func TestExportCancelNonExistentEID(t *testing.T) {
 // 验证各种错误模式正确映射到 error_code 枚举（cancelled/timeout/oom/codec/io/probe/unknown）。
 func TestClassifyExportErr(t *testing.T) {
 	cases := []struct {
-		name    string
-		err     error
-		errStr  string
+		name     string
+		err      error
+		errStr   string
 		wantCode string
 	}{
 		{"nil_error", nil, "", ""},
@@ -235,7 +237,7 @@ func TestClassifyExportErr(t *testing.T) {
 		{"invalid_data_probe", errors.New("probe failed"), "Invalid data found when processing input", ExportErrProbe},
 		{"moov_atom_probe", errors.New("moov not found"), "moov atom not found", ExportErrProbe},
 		{"permission_denied_io", errors.New("write failed"), "Permission denied", ExportErrIO},
-		{"no_space_left_io", errors.New("disk full"), "no space left on device", ExportErrIO},
+		{"no_space_left", errors.New("disk full"), "no space left on device", ExportErrSpace},
 		{"invalid_argument_codec", errors.New("bad arg"), "Invalid argument specified", ExportErrCodec},
 		{"codec_in_msg", errors.New("codec error"), "Unsupported codec", ExportErrCodec},
 		{"unknown_generic", errors.New("some weird error"), "ffmpeg failed with unknown reason", ExportErrUnknown},
@@ -397,31 +399,43 @@ func TestExportStatusIdleWhenNoHistory(t *testing.T) {
 	}
 }
 
-// TestExportCancelDeletesHalfFile v5.15 P-07: 取消导出后半成品文件应被清理（与现有失败逻辑一致）。
-// 模拟场景：导出进行中 ffmpeg 写入部分数据，cancel 触发后 defer os.Remove(out) 清理文件。
-// 此测试通过端到端流程验证：export -> cancel -> 文件被删（间接验证 goroutine defer 路径）。
-//
-// 注意：由于测试环境无真实 ffmpeg（使用 ffmpeg-noop），此测试主要验证 cancel 端点不阻塞、
-// 文件清理逻辑在 goroutine defer 中正常执行。真实文件清理由集成测试覆盖。
+// TestExportCancelDeletesHalfFile 验证后台写入部分内容后取消，终态不会留下半成品。
 func TestExportCancelDeletesHalfFile(t *testing.T) {
 	tmp := t.TempDir()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	partial := make(chan struct{})
 	deps := Deps{
 		Store: st, Auth: auth.New("admin", string(hash)), FPS: 30,
 		DataDir:       tmp,
 		MediaRoots:    []string{tmp},
 		SessionLocker: session.New(),
-		FFmpegBin:     "ffmpeg-noop", // noop 不会真正写文件，但会启动进程
 		ProbeFn: func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
 			return media.Meta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
 		},
+		RunExportFn: func(ctx context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
+			if err := os.WriteFile(args[len(args)-3], []byte("partial video"), 0o600); err != nil {
+				return err
+			}
+			close(partial)
+			<-ctx.Done()
+			return ctx.Err()
+		},
 	}
 	s, srv := exportV515TestServer(t, deps)
+	t.Cleanup(func() {
+		s.BeginShutdown()
+		if !s.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("export did not finish before test teardown")
+		}
+	})
 	pid := loginAndCreateProject(t, srv)
 
-	// 创建 source + clip 满足 export handler 前置条件
-	src, _ := st.CreateSource(pid, "/fake/src.mp4")
+	// The source is reachable; this test specifically cancels the encoder.
+	path := filepath.Join(tmp, "source.mp4")
+	s1Write(t, path, "synthetic source")
+	src, _ := st.CreateSource(pid, path)
 	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
 	st.AppendClipWithFPS(pid, src.ID, 0, 300, 30)
 
@@ -439,15 +453,20 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("want 202, got %d", resp.StatusCode)
 	}
-	var r struct{ ExportID int64 `json:"export_id"` }
+	var r struct {
+		ExportID int64 `json:"export_id"`
+	}
 	json.NewDecoder(resp.Body).Decode(&r)
 	resp.Body.Close()
 	if r.ExportID == 0 {
 		t.Fatal("export_id should not be 0")
 	}
 
-	// 等待 goroutine 注册 cancel channel（异步启动，需短暂等待）
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-partial:
+	case <-time.After(5 * time.Second):
+		t.Fatal("export had not produced a partial output")
+	}
 
 	// 调用 cancel 端点
 	resp2, err := client.Post(apiURL(fmt.Sprintf("/exports/%d/cancel", r.ExportID)), "application/json", nil)
@@ -455,25 +474,25 @@ func TestExportCancelDeletesHalfFile(t *testing.T) {
 		t.Fatalf("POST /cancel: %v", err)
 	}
 	defer resp2.Body.Close()
-	// 接受 200 或 409（如果 goroutine 已退出，文件已被 defer 清理）
-	if resp2.StatusCode != http.StatusOK && resp2.StatusCode != http.StatusConflict {
-		t.Errorf("want 200 or 409, got %d", resp2.StatusCode)
+	if resp2.StatusCode != http.StatusOK {
+		t.Errorf("want 200, got %d", resp2.StatusCode)
 	}
-
-	// 验证 export 文件目录中无残留（ffmpeg-noop 不真正写文件，但 export dir 应可访问）
+	if !s.WaitBackgroundTimeout(5 * time.Second) {
+		t.Fatal("cancelled export did not finish")
+	}
 	exportDir := filepath.Join(tmp, "export")
-	if entries, err := os.ReadDir(exportDir); err == nil {
-		// ffmpeg-noop 不写文件，正常应无 export.<eid>.mp4 残留
-		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), ".mp4") {
-				// noop 不应产生 mp4 文件，如果存在说明清理逻辑未执行
-				t.Errorf("unexpected leftover file: %s", e.Name())
-			}
+	entries, err := os.ReadDir(exportDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".mp4") {
+			t.Errorf("unexpected leftover file: %s", e.Name())
 		}
 	}
-
-	// 等待 goroutine 完全退出，验证内存状态最终为 cancelled 或 failed
-	_ = s // 引用 server 实例避免 unused warning
+	if record, err := st.GetExport(r.ExportID); err != nil || record == nil || record.Status != "cancelled" || record.File != "" {
+		t.Errorf("cancelled export record: %+v (%v)", record, err)
+	}
 }
 
 // TestExportCancelHandlerNotFound v5.15 P-07: 取消不存在的 export 记录返回 404。
@@ -691,9 +710,9 @@ func TestExportTerminalOutcome(t *testing.T) {
 
 // TestExportRetryCountIncrementOnRetry v5.21 TC-3 端到端回归测试：
 // 验证 v5.15.1 retry_count 短路路径——通过 HTTP POST /api/projects/:id/export 触发真实导出流程，
-// 注入 Deps.RunExportFn mock（前 2 次失败 + 第 3 次成功），验证：
-//   - RunExportFn 被调用 3 次（2 失败 + 1 成功）
-//   - DB retry_count 持久化为 2（attempt=3 时 rc=attempt-1=2）
+// 注入 Deps.RunExportFn mock（前 3 次失败 + 第 4 次成功），验证：
+//   - RunExportFn 被调用 4 次（3 失败 + 1 成功）
+//   - DB retry_count 持久化为 3（attempt=4 时 rc=attempt-1=3）
 //   - 终态 status='done'（成功路径）
 //
 // 此测试替换 v5.20 的闭包逻辑复刻版本，走真实生产代码路径（api.go:1477-1585 goroutine + RunWithRetry 闭包 + runExport helper），
@@ -703,14 +722,14 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 	st, _ := store.Open(":memory:")
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 
-	// RunExportFn mock：失败 2 次后成功，记录调用次数
+	// RunExportFn mock：失败 3 次后成功，记录调用次数
 	var callCount int32
 	runExportFn := func(ctx context.Context, pid, eid int64, args []string, totalSec float64, cancelCh chan struct{}) error {
 		n := atomic.AddInt32(&callCount, 1)
-		if n < 3 {
+		if n < 4 {
 			return errors.New("ffmpeg mock failure (simulated)")
 		}
-		return nil // 第 3 次成功
+		return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
 	}
 
 	deps := Deps{
@@ -755,21 +774,24 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 		t.Fatal("export_id should not be 0")
 	}
 
-	// 轮询 GET /export 直到 status != "running"（mock 退避 1s+2s=3s，留 15s 余量）
+	// 轮询 GET /export 直到 status != "running"（mock 退避 1s+2s+4s=7s，留 15s 余量）
 	deadline := time.Now().Add(15 * time.Second)
 	var finalStatus string
+	var finalRetryCount int
 	for time.Now().Before(deadline) {
 		gr, gerr := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", pid)))
 		if gerr != nil {
 			t.Fatalf("GET /export: %v", gerr)
 		}
 		var gs struct {
-			Status string `json:"status"`
+			Status     string `json:"status"`
+			RetryCount int    `json:"retry_count"`
 		}
 		json.NewDecoder(gr.Body).Decode(&gs)
 		gr.Body.Close()
 		if gs.Status != "running" {
 			finalStatus = gs.Status
+			finalRetryCount = gs.RetryCount
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -778,24 +800,25 @@ func TestExportRetryCountIncrementOnRetry(t *testing.T) {
 		t.Fatalf("export did not finish within 15s (callCount=%d)", atomic.LoadInt32(&callCount))
 	}
 
-	// 验证 RunExportFn 调用 3 次（2 失败 + 1 成功）
-	if got := atomic.LoadInt32(&callCount); got != 3 {
-		t.Errorf("RunExportFn call count = %d, want 3 (2 failures + 1 success)", got)
+	// 验证 RunExportFn 调用 4 次（3 失败 + 1 成功）
+	if got := atomic.LoadInt32(&callCount); got != 4 {
+		t.Errorf("RunExportFn call count = %d, want 4 (3 failures + 1 success)", got)
 	}
 	// 验证终态 = done（成功路径）
 	if finalStatus != "done" {
 		t.Errorf("final status = %q, want done", finalStatus)
 	}
-	// 验证 DB retry_count=2（UpdateExportRetryCount 在 attempt=3 时写入 rc=2，
-	// finalizeExportState 调用 UpdateExportResult 不重置 retry_count，DB 保留 2）
-	// 注意：内存 expState 在 done 终态由 finalizeExportState 重写，RetryCount 字段未设置（zero value 0），
-	// 故仅通过 DB 验证 retry_count 持久化。
+	// 三次重试的计数应同时保留在 GET 终态和持久导出记录里。
+	if finalRetryCount != 3 {
+		t.Errorf("terminal retry_count = %d, want 3", finalRetryCount)
+	}
+
 	e, gerr := st.GetExport(r.ExportID)
 	if gerr != nil || e == nil {
 		t.Fatalf("GetExport: %v (e=%v)", gerr, e)
 	}
-	if e.RetryCount != 2 {
-		t.Errorf("DB retry_count = %d, want 2 (last write wins, attempt=3 rc=attempt-1)", e.RetryCount)
+	if e.RetryCount != 3 {
+		t.Errorf("DB retry_count = %d, want 3 (attempt=4 rc=attempt-1)", e.RetryCount)
 	}
 	if e.Status != "done" {
 		t.Errorf("DB status = %q, want done", e.Status)

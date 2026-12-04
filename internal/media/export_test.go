@@ -1,9 +1,25 @@
 package media
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestExportAddsHVC1TagOnlyForHEVC(t *testing.T) {
+	clips := []ExportClipV2{{SrcPath: "source.mp4", SrcW: 160, SrcH: 90, OutSec: 1, Scale: 1, Speed: 1}}
+	for _, codec := range []string{"hevc_qsv", "libx265", "h264_qsv", "libx264"} {
+		args := ExportArgsV2(clips, ExportOpts{OutW: 160, OutH: 90, Fps: 30, VCodec: codec, Bitrate: "1M", Out: "out.mp4"})
+		index := slices.Index(args, "-tag:v")
+		if codec == "hevc_qsv" || codec == "libx265" {
+			if index < 0 || args[index+1] != "hvc1" {
+				t.Errorf("%s must use the hvc1 MP4 tag", codec)
+			}
+		} else if index >= 0 {
+			t.Errorf("unexpected video tag for %s", codec)
+		}
+	}
+}
 
 // extractFilterComplex 从 ffmpeg 参数列表中提取 filter_complex 字符串。
 func extractFilterComplex(args []string) string {

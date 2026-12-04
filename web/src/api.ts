@@ -51,12 +51,13 @@ export const _resetApiBaseForTest = () => {
   apiBase = "";
 };
 
-export type Project = { id: number; name: string; aspect_ratio?: string };
+export type Project = { id: number; name: string; aspect_ratio?: string; project_fps?: number; history_epoch?: string };
 export type Source = {
   id: number;
   project_id?: number;
   status: string;
   path: string;
+  display_name?: string;
   proxy_path?: string;
   duration_sec: number;
   width?: number;
@@ -99,6 +100,7 @@ export type Clip = {
   fade_in_sec?: number;
   fade_out_sec?: number;
   reverse?: boolean;
+  freeze_duration_sec?: number;
 };
 export type ClipTransform = {
   tx: number;
@@ -141,11 +143,13 @@ export type Keyframe = {
 /** 携带结构化 HTTP 状态的 API 错误，供上层识别已知业务冲突。 */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -157,13 +161,15 @@ async function j<T>(res: Response): Promise<T> {
     }
     // 解析后端 {"error": "..."} 响应体，同时保留结构化 HTTP 状态供上层识别业务冲突。
     let msg = `HTTP ${res.status}`;
+    let code: string | undefined;
     try {
       const err = await res.json();
       if (err?.error) msg = err.error;
+      if (typeof err?.code === "string") code = err.code;
     } catch {
       /* 非 JSON 响应时用默认 msg */
     }
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, code);
   }
   const text = await res.text();
   if (!text) return {} as T;
@@ -191,33 +197,52 @@ export class AuthError extends Error {
   }
 }
 
-// 切片89a：统一 fetch 超时；AbortSignal.timeout 不可用时降级为无超时普通 fetch
-// v4.0 P2-FETCH-1: 当调用方传入 signal 时，组合超时与外部 signal 共同 abort
-// AbortSignal.any 在 Chrome 116+ 可用（晚于 timeout 的 Chrome 103+），因此需额外检查
+// 请求由回调同步创建，作用域只覆盖构造请求的这一调用栈。
+let editEpoch: string | undefined;
+export function withEditEpoch<T>(epoch: string | undefined, createRequest: () => Promise<T>): Promise<T> {
+  const previous = editEpoch;
+  editEpoch = epoch;
+  try {
+    return createRequest();
+  } finally {
+    editEpoch = previous;
+  }
+}
+
+export function requestDeadline(timeoutMs: number, parent?: AbortSignal): AbortSignal {
+  if (typeof AbortSignal.timeout === "function" && typeof AbortSignal.any === "function") {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return parent ? AbortSignal.any([parent, timeout]) : timeout;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const abort = () => controller.abort();
+  controller.signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    parent?.removeEventListener("abort", abort);
+  }, { once: true });
+  if (parent?.aborted) abort();
+  else parent?.addEventListener("abort", abort, { once: true });
+  return controller.signal;
+}
+
 export async function fetchWithTimeout(
   url: string,
   init?: RequestInit,
-  timeoutMs = 30000,
+  timeoutMs: number | null = 30000,
 ): Promise<Response> {
-  if (
-    typeof AbortSignal !== "undefined" &&
-    typeof AbortSignal.timeout === "function"
-  ) {
-    if (typeof AbortSignal.any === "function") {
-      const combined = AbortSignal.any([
-        AbortSignal.timeout(timeoutMs),
-        ...(init?.signal ? [init.signal] : []),
-      ]);
-      return fetch(url, { ...init, signal: combined });
-    }
-    // AbortSignal.any 不可用：仅使用 timeout，丢弃外部 signal（信号丢失但保留超时）
-    return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
-  }
-  return fetch(url, init);
+  const headers = editEpoch === undefined ? init?.headers : {
+    ...Object.fromEntries(new Headers(init?.headers)),
+    "X-History-Epoch": editEpoch,
+  };
+  const signal = timeoutMs !== null && typeof AbortSignal.timeout === "function"
+    ? requestDeadline(timeoutMs, init?.signal ?? undefined)
+    : init?.signal;
+  return fetch(url, { ...init, ...(headers ? { headers } : {}), signal });
 }
 
 // post helper：统一加 credentials: "include"（跨域发送 cookie，同源无副作用）
-const post = (url: string, body?: unknown, timeoutMs = 30000) =>
+const post = (url: string, body?: unknown, timeoutMs: number | null = 30000) =>
   fetchWithTimeout(
     url,
     {
@@ -237,7 +262,11 @@ export const logout = () => post(apiUrl("/api/logout"));
 export const createProject = (name: string) =>
   post(apiUrl("/api/projects"), { name }).then(j<Project>);
 export const listProjects = () =>
-  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include" })
+  fetchWithTimeout(apiUrl("/api/projects"), { credentials: "include", cache: "no-store" })
+    .then(j<{ projects: Project[] }>)
+    .then((r) => r.projects ?? []);
+export const listArchivedProjects = () =>
+  fetchWithTimeout(apiUrl("/api/projects/archived"), { credentials: "include" })
     .then(j<{ projects: Project[] }>)
     .then((r) => r.projects ?? []);
 export const importSource = (pid: number, path: string) =>
@@ -259,6 +288,8 @@ export const pasteClip = (
     source_id: number;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
@@ -273,16 +304,47 @@ export const pasteClipCrossProject = (
     quick_hash: string;
     in_frame: number;
     out_frame: number;
+    freeze_duration_sec?: number;
+    reverse?: boolean;
     after_clip_id: number;
   },
 ) =>
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(
     j<{ clips: Clip[] }>,
   );
-export const listClips = (pid: number) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips`), {
+export type HistoryMeta = { protocol: 1; edit_version: string; history_epoch: string };
+export type HistoryIntent = {
+  protocol: 1;
+  operation_id: string;
+  project_id: number;
+  action: "undo" | "redo";
+  expected_version: string;
+  expected_history_epoch: string;
+};
+export type HistoryReceipt = HistoryIntent & HistoryMeta & {
+  outcome: "applied" | "conflict" | "nothing_to_undo" | "nothing_to_redo" | "project_deleted";
+};
+export type HistoryState = Partial<HistoryMeta> & {
+  project_fps?: number;
+  aspect_ratio?: string;
+  clips: Clip[];
+  can_undo?: boolean;
+  can_redo?: boolean;
+  project_exists?: boolean;
+  receipt?: HistoryReceipt;
+  operation_status?: "unknown" | "terminal";
+  markers?: Marker[];
+  keyframes?: Keyframe[];
+};
+
+export const listClips = (pid: number, signal?: AbortSignal, operationID?: string) => {
+  const query = operationID === undefined ? "" : `?operation_id=${encodeURIComponent(operationID)}`;
+  return fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips${query}`), {
     credentials: "include",
-  }).then(j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>);
+    cache: "no-store",
+    signal,
+  }).then(j<HistoryState>);
+};
 // O-08 剪切：剪切=复制到剪贴板 state（由调用方维护）+ 调用 deleteClip API
 export const cutClip = (pid: number, cid: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${cid}/delete`)).then(
@@ -308,6 +370,10 @@ export const duplicateClip = (pid: number, clipId: number) =>
 // 按方向移动：相邻视频组会被整体跨越(bug6)，返回移动后的 clips。
 export const moveClipDir = (pid: number, clipId: number, dir: number) =>
   post(apiUrl(`/api/projects/${pid}/clips/${clipId}/move-dir`), { dir }).then(
+    j<{ clips: Clip[] }>,
+  );
+export const reorderClip = (pid: number, clipId: number, beforeClipId: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${clipId}/reorder`), { before_clip_id: beforeClipId }).then(
     j<{ clips: Clip[] }>,
   );
 export const newGroup = (pid: number, clipId: number) =>
@@ -339,14 +405,21 @@ export const dissolveGroup = (pid: number, gid: number) =>
   post(apiUrl(`/api/projects/${pid}/groups/${gid}/dissolve`)).then(
     j<{ clips: Clip[] }>,
   );
-export const undo = (pid: number) =>
-  post(apiUrl(`/api/projects/${pid}/undo`)).then(
-    j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>,
-  );
-export const redo = (pid: number) =>
-  post(apiUrl(`/api/projects/${pid}/redo`)).then(
-    j<{ clips: Clip[]; can_undo?: boolean; can_redo?: boolean }>,
-  );
+function sendHistoryIntent(pid: number, intent: HistoryIntent, signal?: AbortSignal) {
+  return fetchWithTimeout(apiUrl(`/api/projects/${pid}/${intent.action}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    cache: "no-store",
+    body: JSON.stringify(intent),
+    signal: requestDeadline(10000, signal),
+  }, 10000).then(j<HistoryState>);
+}
+
+export const undo = (pid: number, intent: HistoryIntent, signal?: AbortSignal) =>
+  sendHistoryIntent(pid, intent, signal);
+export const redo = (pid: number, intent: HistoryIntent, signal?: AbortSignal) =>
+  sendHistoryIntent(pid, intent, signal);
 // P0-5 v3.7 R3: 旧版 startExport 补 .then(j())，非 2xx 时正确解析后端 error 消息并抛错
 export const startExport = (pid: number) =>
   post(apiUrl(`/api/projects/${pid}/export`)).then(
@@ -355,9 +428,11 @@ export const startExport = (pid: number) =>
 // v5.15 P-07: ExportStatus 扩展 error_code/error_message/retry_count/export_id/progress 字段，从 DB 终态恢复时携带。
 // 旧字段 status/file/progress/eta 保持向后兼容；新字段 omitempty 兼容旧后端响应。
 export type ExportStatus = {
+  project_id?: number;
   status: string;
   file?: string;
   progress?: number;
+  preparing?: boolean;
   eta?: string;
   export_id?: number;
   retry_count?: number;
@@ -369,6 +444,7 @@ export type ExportStatus = {
 export const exportStatus = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export`), {
     credentials: "include",
+    cache: "no-store",
   }).then(j<ExportStatus>);
 export const exportCheck = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/export/check`), {
@@ -377,15 +453,20 @@ export const exportCheck = (pid: number) =>
 
 export type ExportParams = {
   resolution: string;
+  short_side?: number;
   fps: number;
   bitrate: string;
   vcodec: string;
+  allow_proxy_fallback?: boolean;
 };
 /** v5.16 P0-3: 历史列表展示 status/error_code/finished_at/progress/last_error */
 export type ExportRecord = {
   id: number;
   project_id: number;
   file: string;
+  display_name?: string;
+  unregistered_file?: boolean;
+  file_issue?: "file_absent" | "file_changed" | "ownership_unverified";
   params: string;
   created_at: string;
   status: string;
@@ -406,22 +487,32 @@ export const startExportV2 = (
     ),
     params,
   ).then(j<{ status: string; export_id: number }>);
+export type ExportDeleteTarget = Pick<ExportRecord, "id" | "file">;
+export type ExportDeletion = {
+  export_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+  relative_path?: string;
+};
+export type ExportDeletionResponse = { results: ExportDeletion[] };
+export type ExportInventory = { exports: ExportRecord[]; deletions: ExportDeletion[] };
 export const listExports = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
     credentials: "include",
-  })
-    .then(j<{ exports: ExportRecord[] }>)
-    .then((r) => r.exports ?? []);
-export const deleteExport = (eid: number) =>
-  fetchWithTimeout(apiUrl(`/api/exports/${eid}`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<{ ok: boolean }>);
-export const deleteAllExports = (pid: number) =>
+    cache: "no-store",
+  }).then(j<ExportInventory>);
+export const deleteExport = (target: ExportDeleteTarget) =>
+  fetchWithTimeout(apiUrl(`/api/exports/${target.id}`), {
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, file: target.file }),
+  }).then(j<ExportDeletionResponse>);
+export const deleteAllExports = (pid: number, targets: ExportDeleteTarget[]) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/exports`), {
-    method: "DELETE",
-    credentials: "include",
-  }).then(j<{ ok: boolean }>);
+    method: "DELETE", credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, targets }),
+  }).then(j<ExportDeletionResponse>);
 
 // cancelExport v5.15 P-07: 取消运行中的导出任务。
 // 后端 close(exportCancelChs[eid]) 后 goroutine 检测到信号退出 ffmpeg；
@@ -451,9 +542,10 @@ export const browse = (path: string) =>
   })
     .then(j<{ entries: BrowseEntry[] }>)
     .then((r) => r.entries ?? []);
-export const probeFile = (path: string) =>
+export const probeFile = (path: string, signal?: AbortSignal) =>
   fetchWithTimeout(apiUrl(`/api/probe-file?path=${encodeURIComponent(path)}`), {
     credentials: "include",
+    signal,
   }).then(
     j<{
       codec: string;
@@ -474,15 +566,21 @@ export const fileFrameURL = (path: string) =>
 export const sourceFrameURL = (pid: number, sid: number, sec: number) =>
   apiUrl(`/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`);
 // 切片51 新增 URL helper：替代 PreviewPlayer/SourcePreviewModal 中硬编码的 /files/proxy/ 路径
+export async function loadReversePreview(projectId: number, clipId: number, signal: AbortSignal): Promise<Blob> {
+  const response = await fetchWithTimeout(apiUrl(`/api/projects/${projectId}/clips/${clipId}/reverse-preview`), {
+    method: "POST", credentials: "include", signal,
+  }, 185000);
+  if (!response.ok) await j(response);
+  return response.blob();
+}
 export const proxyMediaURL = (sourceId: number, quality?: "480" | "720") =>
   apiUrl(
     quality
       ? `/files/proxy/${sourceId}_${quality}.mp4`
       : `/files/proxy/${sourceId}.mp4`,
   );
-// P0-1 v3.7 R2: 导出文件 URL 直接拼接 apiBase（后端返回的 file 已是 /files/export/xxx.mp4 完整路径），
-// 避免原生壳跨域部署（apiBase 非空）时视频请求发到错误 origin
-export const exportFileURL = (file: string) => apiUrl(file);
+export const exportFileURL = (exportIdOrURL: number | string) =>
+  apiUrl(typeof exportIdOrURL === "number" ? `/files/export/${exportIdOrURL}.mp4` : exportIdOrURL);
 // 未导入文件的预览视频 URL（path 模式，经 apiUrl 拼接 apiBase，跨域场景必备）(审核 P0 修复)
 export const previewFileURL = (path: string) =>
   apiUrl(`/api/preview-file?path=${encodeURIComponent(path)}`);
@@ -535,13 +633,20 @@ export const uploadSource = (
   });
 };
 
-export const setTransform = (pid: number, cid: number, t: ClipTransform) =>
+export const setTransform = (pid: number, cid: number, t: Partial<ClipTransform>) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips/${cid}/transform`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify(t),
-  }).then(j<{ clips: Clip[] }>);
+  }).then(j<{ clips: Clip[]; changed?: boolean }>);
+export const setProjectFPS = (pid: number, fps: number) =>
+  fetchWithTimeout(apiUrl(`/api/projects/${pid}/fps`), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ fps }),
+  }).then(j<{ project_fps: number }>);
 export const setAspect = (pid: number, ratio: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/aspect`), {
     method: "PUT",
@@ -593,13 +698,15 @@ export const getProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     credentials: "include",
   }).then(j<Project>);
-export const renameProject = (pid: number, name: string) =>
-  fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ name }),
-  }).then(j<{ ok: boolean }>);
+export const renameProject = (pid: number, name: string, epoch: string) =>
+  withEditEpoch(epoch, () =>
+    fetchWithTimeout(apiUrl(`/api/projects/${pid}/rename`), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ name }),
+    }).then(j<{ ok: boolean }>),
+  );
 export const duplicateProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/duplicate`), {
     method: "POST",
@@ -609,18 +716,20 @@ export const deleteProject = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+  }).then(j<{ ok: boolean; archived: boolean }>);
+export const restoreProject = (pid: number) =>
+  post(apiUrl(`/api/projects/${pid}/restore`)).then(j<{ ok: boolean; archived: boolean }>);
 export const renameExport = (eid: number, name: string) =>
   fetchWithTimeout(apiUrl(`/api/exports/${eid}/rename`), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
     body: JSON.stringify({ name }),
-  }).then(j<{ file: string }>);
+  }).then(j<{ file: string; display_name: string }>);
 
 // 冻结帧：在指定帧处插入冻结帧片段，返回更新后的 clips
-export const freezeClip = (pid: number, cid: number, frame: number) =>
-  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame }).then(
+export const freezeClip = (pid: number, cid: number, frame: number, durationSec?: number) =>
+  post(apiUrl(`/api/projects/${pid}/clips/${cid}/freeze`), { frame, duration_sec: durationSec }).then(
     j<{ clips: Clip[]; warning?: string }>,
   );
 
@@ -634,12 +743,20 @@ export const setReverse = (pid: number, cid: number, reverse: boolean) =>
   }).then(j<{ clips: Clip[] }>);
 
 // 标记点 CRUD
+export type HistoryList<T> = T[] & { readonly historyMeta?: Partial<HistoryMeta> };
+
+function historyList<T>(items: T[], result: Partial<HistoryMeta>): HistoryList<T> {
+  return Object.defineProperty(items, "historyMeta", {
+    value: { protocol: result.protocol, edit_version: result.edit_version, history_epoch: result.history_epoch },
+  });
+}
+
 export const listMarkers = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/markers`), {
     credentials: "include",
   })
-    .then(j<{ markers: Marker[] }>)
-    .then((r) => r.markers ?? []);
+    .then(j<Partial<HistoryMeta> & { markers: Marker[] }>)
+    .then((r) => historyList(r.markers ?? [], r));
 export const addMarker = (
   pid: number,
   position_sec: number,
@@ -662,8 +779,8 @@ export const listKeyframes = (pid: number, cid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/clips/${cid}/keyframes`), {
     credentials: "include",
   })
-    .then(j<{ keyframes: Keyframe[] }>)
-    .then((r) => r.keyframes ?? []);
+    .then(j<Partial<HistoryMeta> & { keyframes: Keyframe[] }>)
+    .then((r) => historyList(r.keyframes ?? [], r));
 export const addKeyframe = (
   pid: number,
   cid: number,
@@ -681,14 +798,15 @@ export const addKeyframe = (
 export const updateKeyframe = (
   pid: number,
   kid: number,
-  value: number,
+  value?: number,
   easing?: string,
+  timeSec?: number,
 ) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify(easing !== undefined ? { value, easing } : { value }),
+    body: JSON.stringify({ value, easing, time_sec: timeSec }),
   }).then(j<{ ok: boolean }>);
 export const deleteKeyframe = (pid: number, kid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/keyframes/${kid}`), {
@@ -918,6 +1036,7 @@ export interface MissingItem {
 export interface OrphanItem {
   id: number;
   path: string;
+  display_name?: string;
   size?: number;
   duration_sec?: number;
   codec?: string;
@@ -927,39 +1046,30 @@ export interface OrphanItem {
 // 素材处理进度 WS 消息：后端 pubProgress 发送 {source_id, phase, status}
 /** v5.16: 导入仍用三字段；导出扩展 export_id/progress/eta…（phase==="export"） */
 export interface ProgressMsg {
+  project_id?: number;
   source_id: number;
   phase: string;
   status: string;
   export_id?: number;
   progress?: number;
+  preparing?: boolean;
   eta?: string;
   retry_count?: number;
   error_code?: string;
   error_message?: string;
 }
 
-// F-06 会话冲突：openProject 返回 {ok, holder?}；409 时 holder 是占用会话标识
-export type OpenProjectResult = { ok: boolean; holder?: string };
-// 打开项目：获取会话锁；返回 ok=true 占用成功，ok=false+holder 表示已被其他会话占用
-// force=true 时强制占用（覆盖他人锁）；409 冲突时 res.ok=false 但 body 含 holder，需特殊解析（不抛错）
-export const openProject = async (
-  pid: number,
-  force?: boolean,
-): Promise<OpenProjectResult> => {
-  const url = force
-    ? `/api/projects/${pid}/open?force=true`
-    : `/api/projects/${pid}/open`;
-  const res = await post(apiUrl(url));
-  const text = await res.text();
-  let body: { holder?: string };
-  try {
-    body = text ? (JSON.parse(text) as { holder?: string }) : {};
-  } catch {
-    body = {};
-  }
-  if (res.ok) return { ok: true, holder: body.holder };
-  // 409 冲突：返回 ok=false + holder，供前端展示冲突横幅
-  return { ok: false, holder: body.holder };
+export type OpenProjectResult = { ok: boolean; holder?: string; started_at?: string };
+
+export const openProject = async (pid: number, force?: boolean, signal?: AbortSignal): Promise<OpenProjectResult> => {
+  const path = `/api/projects/${pid}/open${force ? "?force=true" : ""}`;
+  const res = await fetchWithTimeout(apiUrl(path), {
+    method: "POST", credentials: "include", signal,
+  }, 10_000);
+  if (res.status !== 409) return j<OpenProjectResult>(res);
+  const body = await res.json().catch(() => ({}));
+  const started = typeof body?.started_at === "string" && Number.isFinite(Date.parse(body.started_at));
+  return { ok: false, holder: "另一台设备", started_at: started ? body.started_at : undefined };
 };
 // 关闭项目：释放会话锁（卸载时调用）
 export const closeProject = (pid: number) =>
@@ -969,11 +1079,26 @@ export const closeProject = (pid: number) =>
 export const relinkSource = (pid: number, sid: number, newPath: string) =>
   post(apiUrl(`/api/projects/${pid}/sources/${sid}/relink`), {
     new_path: newPath,
-  }).then(j<{ ok: boolean }>);
+  }, 65_000).then(j<{ ok: boolean }>);
 
-export const health = () =>
-  fetchWithTimeout(apiUrl("/health"), { credentials: "include" })
-    .then(j<{ ok: boolean }>)
+export type HealthStatus = {
+  ok: boolean;
+  encoder?: string;
+  encoder_4k?: string;
+  proxy_encoder?: string;
+  data_directory?: {
+    writable: boolean;
+    publication?: boolean;
+    upload_publication?: boolean;
+    export_publication?: boolean;
+    keyframe_export?: boolean;
+    xattrs: boolean;
+  };
+};
+
+export const health = (signal?: AbortSignal, checkStorage = false): Promise<HealthStatus> =>
+  fetchWithTimeout(apiUrl(checkStorage ? "/health?check_storage=1" : "/health"), { credentials: "include", signal })
+    .then(j<HealthStatus>)
     .catch(() => ({ ok: false }));
 export const listMissing = (pid: number) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/missing`), {
@@ -989,18 +1114,30 @@ export const getStorage = (pid?: number) =>
       free_ratio: number;
       low: boolean;
       orphans?: OrphanItem[];
+      orphan_cleanup?: OrphanCleanupReceipt[];
       disk_alert_threshold_bytes?: number;
       disk_free_low?: boolean;
       disk_free_percent?: number;
     }>,
   );
-// 删除指定孤儿源及其磁盘文件 (切片42)。返回 409 表示源已被 clip 引用（并发保护）。
-// P1-8 v3.7 R3: 复用 j() 解析错误体，非 2xx 时展示后端 error 消息（如"源正在被使用"）
-export const deleteOrphanSource = (pid: number, sid: number) =>
+export type OrphanCleanupReceipt = {
+  source_id: number;
+  outcome: "deleted" | "protected" | "missing" | "pending" | "failed";
+  reason?: string;
+  removed: number;
+};
+export type OrphanCleanupResult = {
+  cleanup_outcome: OrphanCleanupReceipt["outcome"];
+  cleanup_reason?: string;
+  record_removed: boolean;
+};
+export const deleteOrphanSource = (pid: number, sid: number, path: string) =>
   fetchWithTimeout(apiUrl(`/api/projects/${pid}/orphans/${sid}`), {
     method: "DELETE",
     credentials: "include",
-  }).then(j<{ ok: boolean }>);
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: true, path }),
+  }).then(j<OrphanCleanupResult>);
 
 // v5.10: 存储配额管理 — 分类统计详情 + 手动清理触发
 
@@ -1017,6 +1154,7 @@ export type StorageCategory =
 
 // StorageDetails /api/storage/details 返回结构
 export type StorageDetails = {
+  transfer_recovery_pending?: number;
   total_bytes: number;
   free_bytes: number;
   disk_total_bytes: number;
@@ -1037,6 +1175,10 @@ export type StorageDetails = {
 export type CleanupResult = {
   deleted_files: number;
   freed_bytes: number;
+  protected_files?: number;
+  pending_files?: number;
+  failed_files?: number;
+  upload_staging_deferred?: boolean;
   emergency_mode: boolean;
   categories: Record<string, { deleted: number; bytes: number }>;
   skipped?: boolean;
@@ -1058,7 +1200,7 @@ export const getStorageDetails = () =>
 export const cleanupStorage = (targetGB?: number) =>
   post(
     apiUrl("/api/storage/cleanup"),
-    targetGB ? { target_gb: targetGB } : {},
+    { confirm: true, target_gb: targetGB },
     130000,
   ).then(j<CleanupResult>);
 
@@ -1071,8 +1213,14 @@ export type StorageTransferCategory = "proxy" | "strip" | "waveform" | "frames";
 // v5.12.1 新增 updated_sources / db_update_error 字段（对齐规格文档 §2.4 + 后端事务化更新）
 // v5.13 P2-1: 新增 failed_files_truncated 字段消费（后端 v5.12.2 已实现，超 1000 条截断计数）
 export type StorageTransferResult = {
+  status?: "completed" | "partial" | "canceled" | "recovery_pending";
+  canceled?: boolean;
+  recovery_pending?: boolean;
+  failure_code?: string;
+  operation_id?: string;
   transferred_files: number;
   transferred_bytes: number;
+  freed_bytes?: number;
   failed_files: string[];
   // failed_files_truncated 表示 failed_files 数组因超过 1000 项上限被截断的数量；
   // 0 或 undefined 表示无截断；> 0 时前端应在 toast 中追加「(已截断 N 条)」提示用户。
@@ -1083,24 +1231,22 @@ export type StorageTransferResult = {
 
 // transferStorage 手动转移 dataDir/<category> 下文件到 target_dir/<category>/ (v5.12 P-06)。
 // 用户主动触发（符合 P-06「手动清理」要求）；转移非删除，文件保留在 target_dir。
-// 后端 filepath.Walk + os.Rename 可能耗时较长，前端超时 130s 对齐 cleanupStorage。
+// 同一次界面操作的所有分类共用 operationId。转移保持连接，用户可主动取消。
 export const transferStorage = (
   category: StorageTransferCategory,
   targetDir: string,
+  operationId?: string,
 ) =>
   post(
     apiUrl("/api/storage/transfer"),
-    { category, target_dir: targetDir },
-    130000,
+    { category, target_dir: targetDir, operation_id: operationId },
+    null,
   ).then(j<StorageTransferResult>);
 
-// cancelTransferStorage 取消进行中的转移任务 (v5.13 P2-5)。
-// 后端 close(transferCancelCh) 后 Walk 回调检测到信号立即 return filepath.SkipAll，
-// 已转移文件保留在 target_dir 不回滚；未转移文件保留在源位置。
-// 多次调用幂等（已取消时仍返回 200）；无转移进行时返回 409。
-// 短超时 10s（仅发送 close 信号，不阻塞用户）。
-export const cancelTransferStorage = () =>
-  post(apiUrl("/api/storage/transfer/cancel"), {}, 10000).then(
+// cancelTransferStorage 按 operationId 取消整次转移，重复发送取消信号是幂等的。
+// 当前分类的响应报告已提交资产和取消结果。未传 ID 时以服务端当前进行的转移为准。
+export const cancelTransferStorage = (operationId?: string) =>
+  post(apiUrl("/api/storage/transfer/cancel"), { operation_id: operationId }, 10000).then(
     j<{ ok: boolean; canceled: boolean }>,
   );
 
@@ -1109,6 +1255,8 @@ export function connectProgress(
   onMsg: (m: ProgressMsg) => void,
   onOpen?: () => void,
   onAuthFail?: () => void,
+  syncOnFirstOpen = false,
+  onRetriesExhausted?: () => void,
 ): () => void {
   let ws: WebSocket | null = null;
   let closed = false;
@@ -1119,36 +1267,36 @@ export function connectProgress(
   let everOpened = false; // P1-10 v3.7 R3: 记录是否曾成功连接，用于区分鉴权失败与网络中断
 
   const connect = () => {
-    if (closed || retryCount >= MAX_RETRY) {
-      if (!closed && retryCount >= MAX_RETRY) {
-        console.warn(
-          "WS reconnect gave up after",
-          MAX_RETRY,
-          "attempts; page refresh required",
-        );
-      }
+    reconnectTimer = null;
+    if (closed) return;
+    if (retryCount >= MAX_RETRY) {
+      console.warn("WS reconnect gave up after", MAX_RETRY, "attempts");
+      onRetriesExhausted?.();
       return;
     }
     const wsBase = (apiBase || location.origin).replace(/^http/, "ws");
-    ws = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
-    ws.onmessage = (e) => {
+    const socket = new WebSocket(`${wsBase}/ws/progress?project_id=${pid}`);
+    ws = socket;
+    const active = () => !closed && ws === socket;
+    socket.onmessage = (e) => {
+      if (!active()) return;
       try {
         onMsg(JSON.parse(e.data));
       } catch {
         // 忽略解析错误
       }
     };
-    ws.onopen = () => {
+    socket.onopen = () => {
+      if (!active()) return;
       everOpened = true;
       retryCount = 0;
       // P2-1 v3.6: 首次连接不触发（mount 时已有 refresh），重连后触发补偿刷新以追回断连期间错过的终态消息
-      if (firstOpen) {
-        firstOpen = false;
-      } else {
-        onOpen?.();
-      }
+      if (!firstOpen || syncOnFirstOpen) onOpen?.();
+      firstOpen = false;
     };
-    ws.onclose = (ev) => {
+    socket.onclose = (ev) => {
+      if (!active()) return;
+      ws = null;
       // P1-10 v3.7 R3: 首次连接从未 open 就因服务端拒绝而关闭(close code 1008=policy violation/鉴权失败)
       // → 判定为鉴权/权限错误，停止重连。其他首次失败（如网络瞬断）仍走指数退避重连。
       // ev.code === 1008 是服务端主动发送的明确拒绝码（后端若实现可直接使用）；
@@ -1160,13 +1308,13 @@ export function connectProgress(
         onAuthFail?.();
         return;
       }
-      if (closed || retryCount >= MAX_RETRY) return;
+      if (retryCount >= MAX_RETRY) return;
       const delay = Math.min(1000 * Math.pow(2, retryCount), 30000);
       retryCount++;
       reconnectTimer = setTimeout(connect, delay);
     };
-    ws.onerror = () => {
-      ws?.close();
+    socket.onerror = () => {
+      if (active()) socket.close();
     };
   };
   connect();

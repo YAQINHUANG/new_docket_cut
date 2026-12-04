@@ -1,0 +1,11 @@
+✔ identifies and restricts only the disposable encoder owned by the runner (651.316432ms)
+✔ Chromium distinguishes picture, controls, and an inert opaque cover (1287.419371ms)
+✔ native event capture retains element changes, same-path reload and between-sample interruptions (1185.811592ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1896.459034

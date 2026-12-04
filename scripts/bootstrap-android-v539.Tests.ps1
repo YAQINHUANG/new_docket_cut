@@ -143,7 +143,7 @@ Describe "bootstrap-android-v539 生产 CA 契约" {
         $result = Invoke-FixtureBootstrap @(
             "-SkipSync",
             "-ProductionCaPath", $caPath,
-            "-ProductionHost", "192.168.192.159"
+            "-ProductionHost", "{lan-ip}"
         )
 
         $result.ExitCode | Should Not Be 0

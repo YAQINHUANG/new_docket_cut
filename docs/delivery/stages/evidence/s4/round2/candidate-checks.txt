@@ -1,0 +1,11 @@
+Frozen runtime source cf55b19ea21d9fe7454ea4ef7cdef9d4e7b51e0e
+Tree 1824dd1a3a69c47b6b9438b98e6a1331b77d72ec
+Linux amd64, Go 1.26.3, Node 24.22.3, Chromium 156.0.8078.79, FFmpeg 7.1.5
+Go build, TypeScript, Vite production build, Go short, targeted race, vet, real FFmpeg: exit 0
+Vitest: 45 files, 985 tests, exit 0
+Staticcheck: initial cache location read-only. Rerun with writable XDG_CACHE_HOME exited 0.
+ESLint: exit 1, 6 existing errors and 2 existing warnings; no new finding versus S4 starting point.
+Final Chromium performance sampler: exit 0; raw data contains individual timeout rows and missed product thresholds.
+Untimed visible frame snapshots: exit 0.
+Actual headed tab playback, PWA, offline authoritative recovery, 1080p: observed; extension exit 1 at wrong 4K control selector.
+Focused 4K recovery on the same runtime build: exit 0; same running task rejoined and real output decoded.

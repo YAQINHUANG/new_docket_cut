@@ -1,0 +1,126 @@
+{
+  "version": "156.0.8078.79",
+  "media": {
+    "S4-long.mp4": "4c230084b6d9d5332eac40324126f4a62bcd6f2086417ed83e25253a50467845",
+    "S4-short.mp4": "15f657d33da1d4ef74f620c87d5554d0f3989d2ab67db16a36528c16785bcc7a"
+  },
+  "network": {
+    "limited": {
+      "effectiveType": "4g",
+      "rtt": 250,
+      "downlink": 2.4,
+      "status": 206,
+      "bytes": 65536,
+      "ms": 515.8999999985099,
+      "settings": {
+        "offline": false,
+        "latency": 260,
+        "downloadThroughput": 307200,
+        "uploadThroughput": 163840,
+        "connectionType": "cellular3g"
+      }
+    }
+  },
+  "opens": [],
+  "scrub": [],
+  "playback": [],
+  "reverse": [],
+  "drag": [],
+  "pinch": [],
+  "errors": [],
+  "assets": [
+    "/assets/index-8CKIILfi.js"
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "width": 1920,
+      "height": 1080,
+      "fps": 25,
+      "proxy480": true
+    },
+    {
+      "id": 2,
+      "width": 1280,
+      "height": 720,
+      "fps": 25,
+      "proxy480": true
+    }
+  ],
+  "retained": {
+    "state": {
+      "src": "http://127.0.0.1:4197/files/proxy/1_480.mp4",
+      "time": 11.239999,
+      "paused": true,
+      "ready": 4,
+      "width": 854
+    },
+    "projectSec": 11.239999659480073,
+    "file": "retained.png"
+  },
+  "latest": {
+    "state": {
+      "src": "http://127.0.0.1:4197/files/proxy/1_480.mp4",
+      "time": 56.916666,
+      "paused": true,
+      "ready": 4,
+      "width": 854
+    },
+    "projectSec": 56.916666666666664,
+    "file": "release.png"
+  },
+  "during": [],
+  "snapshots": {
+    "original.png": {
+      "center": [
+        255,
+        255,
+        2
+      ],
+      "width": 430,
+      "height": 242,
+      "sha256": "5f761e5dfa5a5a088461e8da148dd446d14c3fe3f088e1d593d176e7f7031201"
+    },
+    "release.png": {
+      "center": [
+        255,
+        0,
+        253
+      ],
+      "width": 430,
+      "height": 242,
+      "sha256": "cc9c56c77da6faeb5c3ac7b36c2b5f900bfa992b61865a6af77a32938a8f523c"
+    },
+    "retained.png": {
+      "center": [
+        255,
+        255,
+        2
+      ],
+      "width": 430,
+      "height": 242,
+      "sha256": "5f761e5dfa5a5a088461e8da148dd446d14c3fe3f088e1d593d176e7f7031201"
+    },
+    "short-before-drag.png": {
+      "center": [
+        254,
+        0,
+        0
+      ],
+      "width": 430,
+      "height": 242,
+      "sha256": "428d24cc0e5acc22c48854e39dc67652fc4e3dcddc376bda4593460e0f90ebc0"
+    },
+    "short.png": {
+      "center": [
+        254,
+        0,
+        0
+      ],
+      "width": 430,
+      "height": 242,
+      "sha256": "428d24cc0e5acc22c48854e39dc67652fc4e3dcddc376bda4593460e0f90ebc0"
+    }
+  },
+  "timingClaim": false
+}

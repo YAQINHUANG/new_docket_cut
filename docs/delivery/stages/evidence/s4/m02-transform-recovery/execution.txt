@@ -1,0 +1,59 @@
+S4 M02 差分整改验证
+
+入口与约束
+Chromium 156.0.8078.79、Playwright Core 1.60.0、Node 24.22.3、Go 1.26.3、FFmpeg 7.1.5。
+固定候选 640b5734823a6ad26e3af246c8e7e1afcb8de360 / 7c50933daa902b85169fbb123c1d968b4f4bf371。
+基线 76abbd0051acf1904326360499504c43e383e439 / 30f46eb87efa2cd7dc85b90418270d9617a0b3a3。
+基线复用 b85a996 工作树的 §14 产物，两个版本间产品源码无差异。
+本机代理、真实 Go 服务和 Chromium 走应用正常入口。浏览器页面里的时钟只用于进度连接耗尽和取消回归。
+短断网以及变换保存使用正常时钟，恢复在线提示消失后等至少 2300 ms。
+每个运行使用独立 Chromium 与临时合成媒体、会话和 SQLite。合成素材沿用 §13 的 S4-long.mp4。
+为准备可复验的无历史检查点，先从产品入口保存片段，再仅清空本次临时库内该合成项目的快照。
+每轮取样以应用请求、代理实际转发响应、只读 SQL 检查和服务端状态四项相互校验。
+
+隔离工作树构建
+W 为源码工作树，B 为产物目录，GO 指向 Go 1.26.3。本机 npm 与 Go 模块使用现有离线缓存。
+
+0  (cd "$W/web" && npm ci --offline --cache "$npmCache" --no-fund --no-audit)
+0  (cd "$W/web" && npm run build)
+0  (cd "$W" && "$GO" build -buildvcs=false -o "$B/server" ./cmd/server)
+0  cp -a "$W/web/dist" "$B/dist"
+0  与 2844260 的 23 个 Vite 文件逐字比较。Go 可执行文件各记实际摘要，构建工作树路径不同。
+0  (cd "$W" && "$GO" test -buildvcs=false -tags test ./internal/api ./cmd/server -run 'TestTransformNoOpDoesNotShieldStructuralUndo|TestHistoryH12ProductWritersAdvanceVersion|TestServiceWorkerRevalidationUsesContent' -count=1)
+0  先行 b2419dd 的 Go 全量短测试与 vet，其 Go 源码与冻结候选逐字一致
+   go test -buildvcs=false -tags test ./... -short -count=1 -timeout 300s
+   go vet -buildvcs=false -tags test ./...
+0  (cd "$W/web" && npx --no-install vitest run --pool=threads --maxWorkers=1)   46 文件，1005 项
+1  npm run lint。冻结版为 7 个历史错误、1 个历史警告。原 currentClip 回调缺依赖的警告已消失。
+0  node --check web/scripts/browser-s4-offline.mjs 与 web/scripts/s4-pwa-boundaries.mjs
+0  git diff --check、git diff --cached --check、相对链接及 JSON 校验
+
+受控浏览器命令
+在相应的测试工作树运行。OUT 为新空目录，ORIGIN 为 http://127.0.0.1:端口，PORT 为本机上游端口。
+S4_QUIET_ONLY=1 只供旧版反例对照，跳过依赖本次整改的变换编辑断言。S4_LOSS_BEFORE_HEADERS=1 切换撤销回执故障。
+测试生成的完整 offline.json 按下表留档；清单绑定每份原始报告和资产。
+
+  PLAYWRIGHT_MODULE="$playwrightCore" S4_ORIGIN="$ORIGIN" S4_BACKEND_PORT="$PORT" \
+    S4_OUT="$OUT" S4_BUILD="$BUILD" S4_FIXTURE="$FIXTURE" \
+    S4_QUIET_ONLY="$quietOnly" S4_LOSS_BEFORE_HEADERS="$lossMode" \
+    timeout "$timeBudget" node web/scripts/browser-s4-offline.mjs
+
+记录                       端口/上游     外层时限  退出   结果
+before-initial.json        45231/45232    155s      1     Worker 接管时出现误发 PATCH，随后旧订阅探针误计迟到事件
+before-both.json           45235/45236    155s      1     Worker 接管与停用均出现误发 PATCH；SQLite 未变
+dev-roundtrip.json         45233/45234    165s      1     中间候选保留了额外自定义模式变化，产生实际历史
+dev-corrected.json         45237/45238    170s      0     单一几何意图通过往返同值、真实保存、失败恢复与换项目
+frozen-partial.json        45239/45240    175s      0     2844260 的冻结产物，撤销响应体截断
+frozen-preheader.json      45241/45242    175s      0     2844260 的冻结产物，撤销响应头前断开
+partial-body.json           45243/45244    175s      0     终版，撤销响应体截断
+before-headers.json         45245/45246    175s      0     终版，撤销响应头前断开
+
+失败与设施更正
+开发首次 Vite 构建退出 2，调整色彩请求不再携带几何参数后，PATCH 参数类型同步为可选字段。
+2844260 的全前端套件退出 1，旧粘贴用例把原值粘贴当成必写。终版用例保留原值零写入，
+实际保存不同的 X 后粘贴旧值，断言仍立即保存。中间修改后的首次定向用例因属性页未打开退出 1，
+补齐正常属性页入口后定向复验退出 0。补齐测试后的构建因 Testing Library 的类型检查拒绝 exact 选项退出 2，
+按 name 精确匹配的默认接口修正，静态产物与预跑一致。
+终版保留 M02 原 §14 的进度和权威回执断言。响应头前故障的重发数由 Chromium 传输实际决定。
+原五次证据位于 ../offline-handoff/before-headers.json。2844260 的并行预跑与终版顺序运行均观察到 7／6 次。
+每条路径应用发起 1 次，服务端版本仅增加一次。全量日志来自受控合成项目，报告不保存凭据或请求头。

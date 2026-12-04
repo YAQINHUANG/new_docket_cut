@@ -1,39 +1,31 @@
-# Git 与本地工具状态
-.git
-.gitignore
-.codegraph
-.cursor
-.history
-.trae
-.workbuddy
+# 只传镜像实际复制的文件。安装包、备份和任意名称的恢复目录留在上下文外。
+**
+!Dockerfile
+!go.mod
+!go.sum
+!cmd
+!cmd/**
+!internal
+!internal/**
+!web
+!web/**
+!scripts
+!scripts/docker-entrypoint.sh
 
-# 依赖、缓存与构建产物
-node_modules
 **/node_modules
-.npm
-.npm-cache
-.npm-cache-local
-.cache
-dist
 **/dist
-build
 **/build
-android/.gradle
-android/local.properties
-
-# 本地运行数据、媒体与测试证据
-data
-media
-*.db
-*.db-shm
-*.db-wal
-*.log
-docs/test-results-*
-*.apk
-*.aab
-
-# 编辑器与临时文件
-.vscode
-.idea
-*.swp
-*.tmp
+**/.cache
+**/.npm*
+**/data
+**/*.tar.gz
+**/*.tar
+**/.docket-restore.*
+**/恢复*
+**/*-数据副本
+**/config.yaml
+**/.env
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.log

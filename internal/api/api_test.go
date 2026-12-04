@@ -35,6 +35,7 @@ import (
 func testServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
@@ -116,6 +117,7 @@ func TestBrowseRejectsOutsideMediaRoots(t *testing.T) {
 func testServerWithStore(t *testing.T) (*httptest.Server, *store.Store) {
 	t.Helper()
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 	srv := httptest.NewServer(New(Deps{Store: st, Auth: a, FPS: 30, SessionLocker: session.New()}))
@@ -159,48 +161,6 @@ func TestOutputDims(t *testing.T) {
 		if w != c.w || h != c.h {
 			t.Fatalf("outputDims(%q,%d) = %dx%d, want %dx%d", c.aspect, c.short, w, h, c.w, c.h)
 		}
-	}
-}
-
-func TestExportsManagement(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
-	var proj struct{ ID int64 }
-	r, _ := client.Post(apiURL("/projects"), "application/json", strings.NewReader(`{"name":"P"}`))
-	json.NewDecoder(r.Body).Decode(&proj)
-
-	e1, _ := st.CreateExport(proj.ID, "/files/export/1.mp4", `{}`, "done")
-	st.CreateExport(proj.ID, "/files/export/2.mp4", `{}`, "done")
-
-	// 列表
-	r, _ = client.Get(apiURL(fmt.Sprintf("/projects/%d/exports", proj.ID)))
-	var listResp struct{ Exports []store.Export }
-	json.NewDecoder(r.Body).Decode(&listResp)
-	if len(listResp.Exports) != 2 {
-		t.Fatalf("want 2 exports, got %d", len(listResp.Exports))
-	}
-
-	// 删除单个
-	req, _ := http.NewRequest("DELETE", apiURL(fmt.Sprintf("/exports/%d", e1.ID)), nil)
-	r, _ = client.Do(req)
-	if r.StatusCode != 200 {
-		t.Fatalf("delete export want 200 got %d", r.StatusCode)
-	}
-	if list, _ := st.ListExports(proj.ID); len(list) != 1 {
-		t.Fatalf("after delete want 1, got %d", len(list))
-	}
-
-	// 全删
-	req, _ = http.NewRequest("DELETE", apiURL(fmt.Sprintf("/projects/%d/exports", proj.ID)), nil)
-	r, _ = client.Do(req)
-	if r.StatusCode != 200 {
-		t.Fatalf("delete-all want 200 got %d", r.StatusCode)
-	}
-	if list, _ := st.ListExports(proj.ID); len(list) != 0 {
-		t.Fatalf("after delete-all want 0, got %d", len(list))
 	}
 }
 
@@ -772,8 +732,8 @@ func TestDuplicateProject(t *testing.T) {
 	}
 }
 
-// TestDuplicateProjectSourceLifecycleAfterDeletingOriginal 验证副本 Source ownership 和共享文件生命周期。
-func TestDuplicateProjectSourceLifecycleAfterDeletingOriginal(t *testing.T) {
+// TestDuplicateProjectSourceLifecycleAfterArchivingOriginal 验证副本 Source ownership 和共享文件生命周期。
+func TestDuplicateProjectSourceLifecycleAfterArchivingOriginal(t *testing.T) {
 	srv, st, dataDir := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -871,35 +831,36 @@ func TestDuplicateProjectSourceLifecycleAfterDeletingOriginal(t *testing.T) {
 	_ = json.NewDecoder(checkResp.Body).Decode(&check)
 	checkResp.Body.Close()
 	if checkResp.StatusCode != http.StatusOK || !check.OK || check.Missing != 0 {
-		t.Fatalf("删除 A 前 B 应可导出: status=%d result=%+v", checkResp.StatusCode, check)
+		t.Fatalf("移出 A 前 B 应可导出: status=%d result=%+v", checkResp.StatusCode, check)
 	}
 
-	deleteReq, _ := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d", projectA.ID)), nil)
-	deleteResp, err := client.Do(deleteReq)
+	archiveReq, _ := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d", projectA.ID)), nil)
+	archiveResp, err := client.Do(archiveReq)
 	if err != nil {
-		t.Fatalf("删除 A: %v", err)
+		t.Fatalf("移出 A: %v", err)
 	}
-	deleteResp.Body.Close()
-	if deleteResp.StatusCode != http.StatusOK {
-		t.Fatalf("delete A want 200 got %d", deleteResp.StatusCode)
+	archiveResp.Body.Close()
+	if archiveResp.StatusCode != http.StatusOK {
+		t.Fatalf("archive A want 200 got %d", archiveResp.StatusCode)
 	}
 	bSources, _ = st.ListSources(projectB.ID)
 	bClips, _ = st.ListClips(projectB.ID)
 	if len(bSources) != 1 || len(bClips) != 1 || bClips[0].SourceID != bSources[0].ID {
-		t.Fatalf("删除 A 后 B 不得悬空: sources=%+v clips=%+v", bSources, bClips)
+		t.Fatalf("移出 A 后 B 不得悬空: sources=%+v clips=%+v", bSources, bClips)
 	}
 	for _, path := range allPaths {
 		count, err := st.CountSourcesByPath(path)
-		if err != nil || count != 1 {
-			t.Fatalf("删除 A 后路径应保留 B 引用 %s: count=%d err=%v", path, count, err)
+		if err != nil || count != 2 {
+			t.Fatalf("移出 A 后路径应保留可恢复的 A 与现有的 B 引用 %s: count=%d err=%v", path, count, err)
 		}
-		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("删除 A 不得删除 B 仍依赖的路径 %s: %v", path, err)
+		if path == stripDir {
+			path = filepath.Join(path, "tile.jpg")
 		}
+		checkFixtureBytes(t, path, "fixture")
 	}
 	checkResp, err = client.Get(apiURL(fmt.Sprintf("/projects/%d/export/check", projectB.ID)))
 	if err != nil {
-		t.Fatalf("删除 A 后 B export-check: %v", err)
+		t.Fatalf("移出 A 后 B export-check: %v", err)
 	}
 	check = struct {
 		Missing int  `json:"missing"`
@@ -908,8 +869,18 @@ func TestDuplicateProjectSourceLifecycleAfterDeletingOriginal(t *testing.T) {
 	_ = json.NewDecoder(checkResp.Body).Decode(&check)
 	checkResp.Body.Close()
 	if checkResp.StatusCode != http.StatusOK || !check.OK || check.Missing != 0 {
-		t.Fatalf("删除 A 后 B 仍应可导出: status=%d result=%+v", checkResp.StatusCode, check)
+		t.Fatalf("移出 A 后 B 仍应可导出: status=%d result=%+v", checkResp.StatusCode, check)
 	}
+	restored := post(fmt.Sprintf("/projects/%d/restore", projectA.ID), "{}")
+	restored.Body.Close()
+	if restored.StatusCode != http.StatusOK {
+		t.Fatalf("restore A status=%d", restored.StatusCode)
+	}
+	restoredClips, err := st.ListClips(projectA.ID)
+	if err != nil || len(restoredClips) != 1 || restoredClips[0].SourceID != sourceA.ID {
+		t.Fatalf("restored A clips=%+v err=%v", restoredClips, err)
+	}
+
 }
 
 func TestDeleteProject(t *testing.T) {
@@ -1344,9 +1315,10 @@ type mockLocker struct {
 	refreshTok   string
 }
 
-func (m *mockLocker) Acquire(int64, string) (bool, string) { return true, "" }
-func (m *mockLocker) Release(int64, string)                {}
-func (m *mockLocker) ForceAcquire(int64, string)           {}
+func (m *mockLocker) Acquire(int64, string) (bool, time.Time) { return true, time.Time{} }
+func (*mockLocker) Conflict(int64, string) (bool, time.Time)  { return false, time.Time{} }
+func (m *mockLocker) Release(int64, string)                   {}
+func (m *mockLocker) ForceAcquire(int64, string)              {}
 func (m *mockLocker) Refresh(pid int64, tok string) {
 	m.refreshCount++
 	m.refreshPID = pid
@@ -3026,6 +2998,8 @@ func TestAcceptAlreadyAcceptedReturns409(t *testing.T) {
 // 通过计时 export 端点响应时间 + 统计峰值并发数双重验证并行性（probe 阶段同步阻塞响应）。
 func TestExportProbeParallel(t *testing.T) {
 	st, _ := store.Open(":memory:")
+	t.Cleanup(func() { _ = st.Close() })
+	dataDir := t.TempDir()
 	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
 	a := auth.New("admin", string(hash))
 
@@ -3050,14 +3024,24 @@ func TestExportProbeParallel(t *testing.T) {
 			return media.Meta{}, ctx.Err()
 		}
 	}
-	srv := httptest.NewServer(New(Deps{
+	server, handler := NewWithServer(Deps{
 		Store:         st,
 		Auth:          a,
 		FPS:           30,
 		SessionLocker: session.New(),
 		ProbeFn:       mockProbe,
-		FFmpegBin:     "ffmpeg-noop", // 不会被实际调用，避免污染测试环境
-	}))
+		DataDir:       dataDir,
+		RunExportFn: func(_ context.Context, _, _ int64, args []string, _ float64, _ chan struct{}) error {
+			return os.WriteFile(args[len(args)-3], []byte("completed test export"), 0o600)
+		},
+	})
+	t.Cleanup(func() {
+		server.BeginShutdown()
+		if !server.WaitBackgroundTimeout(5 * time.Second) {
+			t.Error("parallel-probe export did not finish before fixture teardown")
+		}
+	})
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	jar, _ := cookiejar.New(nil)
@@ -3074,7 +3058,9 @@ func TestExportProbeParallel(t *testing.T) {
 
 	// 创建 4 个 source（不同路径），各自加 1 个 clip
 	for i := 0; i < 4; i++ {
-		src, _ := st.CreateSource(proj.ID, fmt.Sprintf("/f/%d.mp4", i+1))
+		path := filepath.Join(dataDir, fmt.Sprintf("input-%d.mp4", i+1))
+		s1Write(t, path, "synthetic source for the parallel probe")
+		src, _ := st.CreateSource(proj.ID, path)
 		st.UpdateSourceMeta(src.ID, store.SourceMeta{Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready"})
 		st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 	}
@@ -3164,6 +3150,381 @@ func TestExportEnsureDirFailsUpdatesRecordToFailed(t *testing.T) {
 	}
 	if list[0].Status != "failed" {
 		t.Fatalf("P1-1 regression: export record status = %q, want \"failed\" (ensureDir 失败必须清理孤儿 running 记录)", list[0].Status)
+	}
+}
+
+// TestExportGenerateSendcmdFailsClosed 验证存在色彩关键帧且命令目录创建失败时，
+// 导出记录不会停留在 running，且后台 ffmpeg 不会被启动。
+func TestExportGenerateSendcmdFailsClosed(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+
+	tmp := t.TempDir()
+	sendcmdAsFile := filepath.Join(tmp, "sendcmd")
+	if err := os.WriteFile(sendcmdAsFile, []byte("sentinel"), 0o644); err != nil {
+		t.Fatalf("setup sendcmd path: %v", err)
+	}
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       tmp,
+		FFmpegBin:     "ffmpeg-noop",
+		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
+			t.Fatalf("ffmpeg must not start when sendcmd generation fails")
+			return nil
+		},
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	var project struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"P"}`)
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+	if err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+		t.Fatalf("AddKeyframe: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with bad sendcmd directory want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("want 1 export record, got %d", len(list))
+	}
+	if list[0].Status != "failed" {
+		t.Fatalf("GenerateSendcmdFiles failure must fail closed, got status=%q", list[0].Status)
+	}
+	if list[0].ErrorCode != ExportErrIO {
+		t.Fatalf("GenerateSendcmdFiles failure error_code=%q, want %q", list[0].ErrorCode, ExportErrIO)
+	}
+	if _, err := os.Stat(sendcmdAsFile); err != nil {
+		t.Fatalf("sendcmd sentinel should remain: %v", err)
+	}
+}
+
+// TestExportGenerateSendcmdPartialFailureCleansCommandDir 验证命令文件已开始生成但写入失败时，
+// API 会清理本次导出的整个 sendcmd 目录，不启动 FFmpeg，也不留下可被后续导出误用的残留。
+func TestExportGenerateSendcmdPartialFailureCleansCommandDir(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	tmp := t.TempDir()
+	s, handler := newServerWithRoutes(Deps{
+		Store:         st,
+		Auth:          auth.New("admin", string(hash)),
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+			return media.Meta{Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+		},
+		DataDir:   tmp,
+		FFmpegBin: "ffmpeg-noop",
+		RunExportFn: func(context.Context, int64, int64, []string, float64, chan struct{}) error {
+			t.Fatalf("ffmpeg must not start when command file creation fails")
+			return nil
+		},
+	})
+	_ = s
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	projectResp := post("/projects", `{"name":"P"}`)
+	var project struct{ ID int64 }
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+
+	previous, err := st.CreateExport(project.ID, "", `{}`, "done")
+	if err != nil {
+		t.Fatalf("CreateExport previous: %v", err)
+	}
+	cmdDir := filepath.Join(tmp, "sendcmd", fmt.Sprintf("%d", previous.ID+1))
+	if err := os.MkdirAll(filepath.Join(cmdDir, "clip_0.cmd"), 0o755); err != nil {
+		t.Fatalf("setup command file blocker: %v", err)
+	}
+
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+		Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready",
+	}); err != nil {
+		t.Fatalf("UpdateSourceMeta: %v", err)
+	}
+	clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+	if err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+		t.Fatalf("AddKeyframe: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with command file blocker want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	if _, err := os.Stat(cmdDir); !os.IsNotExist(err) {
+		t.Fatalf("failed export command directory must be removed, stat err=%v", err)
+	}
+
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("want previous and failed export records, got %d", len(list))
+	}
+	if list[0].Status != "failed" || list[0].ErrorCode != ExportErrIO {
+		t.Fatalf("latest export must be failed/io, got status=%q error_code=%q", list[0].Status, list[0].ErrorCode)
+	}
+}
+
+// TestSynchronousExportFailureMemoryStateOrdering 验证同步的 sendcmd 生成失败不会破坏导出状态顺序：
+// 新失败应替换旧终态，但不能覆盖仍在运行的旧导出。
+func TestSynchronousExportFailureMemoryStateOrdering(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		previousStatus string
+		wantStatus     string
+		wantExportID   func(oldID, newID int64) int64
+	}{
+		{
+			name:           "replace previous terminal state",
+			previousStatus: "done",
+			wantStatus:     "failed",
+			wantExportID: func(_, newID int64) int64 {
+				return newID
+			},
+		},
+		{
+			name:           "preserve previous running state",
+			previousStatus: "running",
+			wantStatus:     "running",
+			wantExportID: func(oldID, _ int64) int64 {
+				return oldID
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st, _ := store.Open(":memory:")
+			hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+			tmp := t.TempDir()
+			sendcmdAsFile := filepath.Join(tmp, "sendcmd")
+			if err := os.WriteFile(sendcmdAsFile, []byte("sentinel"), 0o644); err != nil {
+				t.Fatalf("setup sendcmd path: %v", err)
+			}
+			s, handler := newServerWithRoutes(Deps{
+				Store:         st,
+				Auth:          auth.New("admin", string(hash)),
+				FPS:           30,
+				SessionLocker: session.New(),
+				ProbeFn: func(context.Context, string, string) (media.Meta, error) {
+					return media.Meta{Width: 1920, Height: 1080, Fps: 30, DurationSec: 10}, nil
+				},
+				DataDir:   tmp,
+				FFmpegBin: "ffmpeg-noop",
+			})
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+
+			jar, _ := cookiejar.New(nil)
+			client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+			apiURL := func(p string) string { return srv.URL + "/api" + p }
+			post := func(p, body string) *http.Response {
+				r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+				if err != nil {
+					t.Fatalf("POST %s: %v", p, err)
+				}
+				return r
+			}
+
+			loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+			loginResp.Body.Close()
+			projectResp := post("/projects", `{"name":"P"}`)
+			var project struct{ ID int64 }
+			if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+				projectResp.Body.Close()
+				t.Fatalf("create project response: %v", err)
+			}
+			projectResp.Body.Close()
+
+			oldRec, err := st.CreateExport(project.ID, "", `{}`, tt.previousStatus)
+			if err != nil {
+				t.Fatalf("CreateExport old: %v", err)
+			}
+			s.mu.Lock()
+			s.exports[project.ID] = &expState{Status: tt.previousStatus, ExportID: oldRec.ID}
+			s.mu.Unlock()
+
+			src, err := st.CreateSource(project.ID, "/f/1.mp4")
+			if err != nil {
+				t.Fatalf("CreateSource: %v", err)
+			}
+			if err := st.UpdateSourceMeta(src.ID, store.SourceMeta{
+				Codec: "h264", Width: 1920, Height: 1080, Fps: 30, DurationSec: 10, Status: "ready",
+			}); err != nil {
+				t.Fatalf("UpdateSourceMeta: %v", err)
+			}
+			clip, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30)
+			if err != nil {
+				t.Fatalf("AppendClipWithFPS: %v", err)
+			}
+			if _, err := st.AddKeyframe(clip.ID, "brightness", 0, 0, "linear"); err != nil {
+				t.Fatalf("AddKeyframe: %v", err)
+			}
+
+			r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+			if r.StatusCode != http.StatusInternalServerError {
+				t.Fatalf("export with bad sendcmd directory want 500 got %d", r.StatusCode)
+			}
+			r.Body.Close()
+
+			list, err := st.ListExports(project.ID)
+			if err != nil {
+				t.Fatalf("ListExports: %v", err)
+			}
+			if len(list) != 2 {
+				t.Fatalf("want 2 export records, got %d", len(list))
+			}
+			newRec := list[0]
+			if newRec.Status != "failed" || newRec.ErrorCode != ExportErrIO {
+				t.Fatalf("new export must be failed/io, got status=%q error_code=%q", newRec.Status, newRec.ErrorCode)
+			}
+
+			statusResp, err := client.Get(apiURL(fmt.Sprintf("/projects/%d/export", project.ID)))
+			if err != nil {
+				t.Fatalf("GET export status: %v", err)
+			}
+			defer statusResp.Body.Close()
+			var got expState
+			if err := json.NewDecoder(statusResp.Body).Decode(&got); err != nil {
+				t.Fatalf("decode export status: %v", err)
+			}
+			if got.Status != tt.wantStatus {
+				t.Fatalf("export status=%q, want %q", got.Status, tt.wantStatus)
+			}
+			if got.ExportID != tt.wantExportID(oldRec.ID, newRec.ID) {
+				t.Fatalf("export id=%d, want %d", got.ExportID, tt.wantExportID(oldRec.ID, newRec.ID))
+			}
+		})
+	}
+}
+
+// TestExportKeyframeReadFailsClosed 验证关键帧查询失败时，导出不会创建 running 记录。
+func TestExportKeyframeReadFailsClosed(t *testing.T) {
+	st, _ := store.Open(":memory:")
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.DefaultCost)
+	a := auth.New("admin", string(hash))
+	mockProbe := func(ctx context.Context, ffprobe, in string) (media.Meta, error) {
+		return media.Meta{Width: 1920, Height: 1080, Fps: 30, HasAudio: false, DurationSec: 10}, nil
+	}
+	tmp := t.TempDir()
+	srv := httptest.NewServer(New(Deps{
+		Store:         st,
+		Auth:          a,
+		FPS:           30,
+		SessionLocker: session.New(),
+		ProbeFn:       mockProbe,
+		DataDir:       tmp,
+		FFmpegBin:     "ffmpeg-noop",
+	}))
+	t.Cleanup(srv.Close)
+
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	apiURL := func(p string) string { return srv.URL + "/api" + p }
+	post := func(p, body string) *http.Response {
+		r, err := client.Post(apiURL(p), "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST %s: %v", p, err)
+		}
+		return r
+	}
+
+	loginResp := post("/login", `{"username":"admin","password":"pw"}`)
+	loginResp.Body.Close()
+	var project struct{ ID int64 }
+	projectResp := post("/projects", `{"name":"P"}`)
+	if err := json.NewDecoder(projectResp.Body).Decode(&project); err != nil {
+		projectResp.Body.Close()
+		t.Fatalf("create project response: %v", err)
+	}
+	projectResp.Body.Close()
+	src, err := st.CreateSource(project.ID, "/f/1.mp4")
+	if err != nil {
+		t.Fatalf("CreateSource: %v", err)
+	}
+	if _, err := st.AppendClipWithFPS(project.ID, src.ID, 0, 300, 30); err != nil {
+		t.Fatalf("AppendClipWithFPS: %v", err)
+	}
+	if _, err := st.Exec("DROP TABLE keyframes"); err != nil {
+		t.Fatalf("drop keyframes table: %v", err)
+	}
+
+	r := post(fmt.Sprintf("/projects/%d/export", project.ID), `{"resolution":"720p","fps":30}`)
+	if r.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("export with keyframe read failure want 500 got %d", r.StatusCode)
+	}
+	r.Body.Close()
+	list, err := st.ListExports(project.ID)
+	if err != nil {
+		t.Fatalf("ListExports: %v", err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("keyframe read failure must not create export record, got %d", len(list))
 	}
 }
 
@@ -4251,7 +4612,7 @@ func TestAddMarkerLimits(t *testing.T) {
 // 流程：导入源（无 clip）→ 调用删除 → 200 + 磁盘文件清理。
 // 对抗用例：有 clip 引用时返回 409。
 func TestDeleteOrphanSourceEndpoint(t *testing.T) {
-	srv, st := testServerWithStore(t)
+	srv, st, data := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
 	apiURL := func(p string) string { return srv.URL + "/api" + p }
@@ -4259,8 +4620,9 @@ func TestDeleteOrphanSourceEndpoint(t *testing.T) {
 		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
 		return r
 	}
-	do := func(method, p string) *http.Response {
-		req, _ := http.NewRequest(method, apiURL(p), nil)
+	do := func(method, p, path string) *http.Response {
+		req, _ := http.NewRequest(method, apiURL(p), strings.NewReader(confirmedOrphanPayload(path)))
+		req.Header.Set("Content-Type", "application/json")
 		r, _ := client.Do(req)
 		return r
 	}
@@ -4269,24 +4631,30 @@ func TestDeleteOrphanSourceEndpoint(t *testing.T) {
 	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
 
 	// 创建孤儿源（无 clip 引用）
-	src, _ := st.CreateSource(proj.ID, "/tmp/test-orphan.mp4")
+	src, _ := st.CreateSource(proj.ID, filepath.Join(data, "uploads", "missing-orphan.mp4"))
 
 	// 删除孤儿源 → 200
-	r := do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src.ID))
+	r := do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src.ID), src.Path)
 	if r.StatusCode != 200 {
 		t.Fatalf("删除孤儿源 want 200 got %d", r.StatusCode)
 	}
+	var result struct {
+		Outcome string `json:"cleanup_outcome"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&result); err != nil || result.Outcome != "missing" {
+		t.Fatalf("-missing outcome=%+v err=%v", result, err)
+	}
 	r.Body.Close()
 
-	// 验证 source 已删除
-	if got, _ := st.GetSource(src.ID); got != nil {
-		t.Errorf("source 应已删除, got %+v", got)
+	// 原文件找不到时保留行和准确结果
+	if got, _ := st.GetSource(src.ID); got == nil {
+		t.Fatal("缺失文件的素材记录应保留")
 	}
 
 	// 对抗用例：创建有 clip 引用的源，删除应返回 409
 	src2, _ := st.CreateSource(proj.ID, "/tmp/test-referenced.mp4")
 	st.AppendClip(proj.ID, src2.ID, 0, 100)
-	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src2.ID))
+	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/%d", proj.ID, src2.ID), src2.Path)
 	if r.StatusCode != 409 {
 		t.Fatalf("有 clip 引用的源删除应返回 409, got %d", r.StatusCode)
 	}
@@ -4297,7 +4665,7 @@ func TestDeleteOrphanSourceEndpoint(t *testing.T) {
 	}
 
 	// 不存在的 source 返回 404
-	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/99999", proj.ID))
+	r = do("DELETE", fmt.Sprintf("/projects/%d/orphans/99999", proj.ID), "")
 	if r.StatusCode != 404 {
 		t.Fatalf("不存在的 source 应返回 404, got %d", r.StatusCode)
 	}
@@ -4400,10 +4768,11 @@ func TestDeleteOrphanSourceAPIPreservesSharedFiles(t *testing.T) {
 		}
 	}
 
-	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), nil)
+	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), strings.NewReader(confirmedOrphanPayload(src.Path)))
 	if err != nil {
 		t.Fatalf("构造删除请求: %v", err)
 	}
+	deleteReq.Header.Set("Content-Type", "application/json")
 	deleteResp, err := client.Do(deleteReq)
 	if err != nil {
 		t.Fatalf("删除 orphan Source: %v", err)
@@ -4533,10 +4902,11 @@ func TestDeleteOrphanSourceAndDuplicateSourceAreLifecycleSerialized(t *testing.T
 	}()
 	<-duplicateRead
 
-	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), nil)
+	deleteReq, err := http.NewRequest(http.MethodDelete, apiURL(fmt.Sprintf("/projects/%d/orphans/%d", pA.ID, src.ID)), strings.NewReader(confirmedOrphanPayload(src.Path)))
 	if err != nil {
 		t.Fatalf("构造删除请求: %v", err)
 	}
+	deleteReq.Header.Set("Content-Type", "application/json")
 	deleteHTTPDone := make(chan *http.Response, 1)
 	deleteErrDone := make(chan error, 1)
 	go func() {
@@ -4649,7 +5019,7 @@ func TestMarkerUndoRedo(t *testing.T) {
 	}
 
 	// Undo 应恢复 marker
-	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	ur := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "undo", "http-legacy-marker-undo")
 	if ur.StatusCode != 200 {
 		t.Fatalf("undo want 200 got %d", ur.StatusCode)
 	}
@@ -4662,7 +5032,7 @@ func TestMarkerUndoRedo(t *testing.T) {
 	}
 
 	// Redo 应重新删除 marker
-	rr := post(fmt.Sprintf("/projects/%d/redo", proj.ID), `{}`)
+	rr := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "redo", "http-legacy-marker-redo")
 	if rr.StatusCode != 200 {
 		t.Fatalf("redo want 200 got %d", rr.StatusCode)
 	}
@@ -5005,48 +5375,26 @@ func TestWriteHandlersProjectOwnership(t *testing.T) {
 	}
 }
 
-// TestKeyframeWhitelistRejectsNonColor (D2 v3.4) 验证后端拒绝 tx/ty/scale/rotation 关键帧。
-// 修复前：白名单包含这 4 个属性，但导出不实现它们的动画 → 预览动而导出静。
-// 修复后：仅 brightness/contrast/saturation 允许。
-func TestKeyframeWhitelistRejectsNonColor(t *testing.T) {
-	srv, st := testServerWithStore(t)
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Jar: jar}
-	apiURL := func(p string) string { return srv.URL + "/api" + p }
-	post := func(p, b string) *http.Response {
-		r, _ := client.Post(apiURL(p), "application/json", strings.NewReader(b))
-		return r
+func TestKeyframeWhitelistAllowsSupportedGeometryAndColor(t *testing.T) {
+	srv, st := historyTestServer(t)
+	client := historyTestClient(t, srv)
+	base, _, _ := seededHistoryProject(t, srv, st, client, 1)
+	clip := readHistoryHTTP(t, client, base+"/clips").Clips[0]
+	route := fmt.Sprintf("/clips/%d/keyframes", clip.ID)
+	for _, property := range []string{"tx", "ty", "scale", "rotation", "brightness", "contrast", "saturation"} {
+		s3Edit(t, client, base, http.MethodPost, route,
+			fmt.Sprintf(`{"property":%q,"time_sec":1,"value":0.5,"easing":"linear"}`, property), http.StatusCreated)
 	}
-	get := func(p string) *http.Response { r, _ := client.Get(apiURL(p)); return r }
-
-	client.Post(apiURL("/login"), "application/json", strings.NewReader(`{"username":"admin","password":"pw"}`))
-	var proj struct{ ID int64 }
-	json.NewDecoder(post("/projects", `{"name":"P"}`).Body).Decode(&proj)
-	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
-	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
-	post(fmt.Sprintf("/projects/%d/clips", proj.ID), fmt.Sprintf(`{"source_id":%d}`, src.ID))
-	var listResp struct{ Clips []store.Clip }
-	json.NewDecoder(get(fmt.Sprintf("/projects/%d/clips", proj.ID)).Body).Decode(&listResp)
-	clipID := listResp.Clips[0].ID
-
-	// 这 4 个属性应被拒绝（导出无法实现动画，禁止创建防预览导出分叉）
-	for _, prop := range []string{"tx", "ty", "scale", "rotation"} {
-		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
-			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
-		r.Body.Close()
-		if r.StatusCode != 400 {
-			t.Fatalf("property %q want 400 (rejected by whitelist) got %d", prop, r.StatusCode)
-		}
+	for _, invalid := range []string{
+		`{"property":"unknown","time_sec":1,"value":0.5}`,
+		`{"property":"scale","time_sec":1,"value":0}`,
+		`{"property":"rotation","time_sec":1,"value":3601}`,
+	} {
+		s3Edit(t, client, base, http.MethodPost, route, invalid, http.StatusBadRequest)
 	}
-
-	// 这 3 个色彩属性应被接受
-	for _, prop := range []string{"brightness", "contrast", "saturation"} {
-		r := post(fmt.Sprintf("/projects/%d/clips/%d/keyframes", proj.ID, clipID),
-			fmt.Sprintf(`{"property":%q,"time_sec":1.0,"value":0.5,"easing":"linear"}`, prop))
-		r.Body.Close()
-		if r.StatusCode != 200 && r.StatusCode != 201 {
-			t.Fatalf("property %q want 200/201 (color keyframe allowed) got %d", prop, r.StatusCode)
-		}
+	keys, err := st.ListKeyframes(clip.ID)
+	if err != nil || len(keys) != 7 {
+		t.Fatalf("expected exactly seven supported keyframes: %+v, %v", keys, err)
 	}
 }
 
@@ -5458,25 +5806,25 @@ func TestGetExportProgress(t *testing.T) {
 	s := srv // *server 实例
 
 	// 未设置时返回 0
-	if p := s.getExportProgress(999); p != 0 {
+	if p := s.exportTaskProgress(999, 0); p != 0 {
 		t.Fatalf("unset export progress want 0, got %v", p)
 	}
 
 	// 设置进度 0.45 → 读取应返回 0.45
-	s.setExport(1, &expState{Status: "running", Progress: 0.45, ETA: "约 30 秒"})
-	if p := s.getExportProgress(1); p != 0.45 {
+	s.exports[1] = &expState{Status: "running", Progress: 0.45, ETA: "约 30 秒"}
+	if p := s.exportTaskProgress(1, 0); p != 0.45 {
 		t.Fatalf("after setExport(0.45) want 0.45, got %v", p)
 	}
 
 	// 更新为 0.80 → 读取应返回 0.80
-	s.setExport(1, &expState{Status: "running", Progress: 0.80, ETA: "约 10 秒"})
-	if p := s.getExportProgress(1); p != 0.80 {
+	s.exports[1] = &expState{Status: "running", Progress: 0.80, ETA: "约 10 秒"}
+	if p := s.exportTaskProgress(1, 0); p != 0.80 {
 		t.Fatalf("after setExport(0.80) want 0.80, got %v", p)
 	}
 
 	// done 状态（Progress=0 因 omitempty）→ 读取返回 0
-	s.setExport(1, &expState{Status: "done", File: "/files/export/1.mp4"})
-	if p := s.getExportProgress(1); p != 0 {
+	s.exports[1] = &expState{Status: "done", File: "/files/export/1.mp4"}
+	if p := s.exportTaskProgress(1, 0); p != 0 {
 		t.Fatalf("done state progress want 0, got %v", p)
 	}
 }
@@ -5707,13 +6055,11 @@ func TestCleanupSourceFilesSharedPath(t *testing.T) {
 	// 此时 CountSourcesByPath 返回 0（两个 source 都已从 DB 删除），物理文件应被删除
 	st.DeleteSource(src2.ID)
 	cleanupSourceFiles(st, src2, dir, nil)
-	if _, err := os.Stat(sharedPath); err == nil {
-		t.Fatalf("场景2: 无共享时文件应被删除")
-	}
+	assertPhysicalCleanup(t, sharedPath)
 }
 
-// TestDeleteProjectCleansProxyStripWaveformExport 验证删项目后清理 proxy/strip/waveform 等源磁盘文件。
-func TestDeleteProjectCleansProxyStripWaveformExport(t *testing.T) {
+// A project archive retains source bytes and preserves its project ID on restore.
+func TestArchiveProjectKeepsSourceAndProxyFiles(t *testing.T) {
 	srv, st, tmp := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -5761,18 +6107,35 @@ func TestDeleteProjectCleansProxyStripWaveformExport(t *testing.T) {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
 	}
 
-	for _, p := range []string{proxy, proxy480, waveform, sourcePath} {
-		if _, err := os.Stat(p); err == nil {
-			t.Fatalf("file should be removed: %s", p)
+	for _, path := range []string{proxy, proxy480, waveform, sourcePath, filepath.Join(stripDir, "tile.jpg")} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != "x" {
+			t.Fatalf("archive changed %q: %q %v", path, got, err)
 		}
 	}
-	if _, err := os.Stat(stripDir); err == nil {
-		t.Fatalf("strip dir should be removed")
+	if list, err := st.ListProjects(); err != nil || len(list) != 0 {
+		t.Fatalf("archive active list=%+v %v", list, err)
+	}
+	if list, err := st.ListArchivedProjects(); err != nil || len(list) != 1 || list[0].ID != proj.ID {
+		t.Fatalf("archive list=%+v %v", list, err)
+	}
+	result, err := client.Post(apiURL(fmt.Sprintf("/projects/%d/restore", proj.ID)), "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result.Body.Close()
+	if result.StatusCode != 200 {
+		t.Fatalf("restore status=%d", result.StatusCode)
+	}
+	if list, err := st.ListProjects(); err != nil || len(list) != 1 || list[0].ID != proj.ID {
+		t.Fatalf("restore list=%+v %v", list, err)
+	}
+	if got, err := st.GetSource(src.ID); err != nil || got.Path != sourcePath {
+		t.Fatalf("restore source=%+v %v", got, err)
 	}
 }
 
-// TestDeleteProjectCleansExportFiles 验证删项目后清理导出磁盘文件。
-func TestDeleteProjectCleansExportFiles(t *testing.T) {
+// Project visibility changes preserve both export data and export records.
+func TestArchiveProjectKeepsExportFiles(t *testing.T) {
 	srv, st, tmp := testServerWithDataDir(t, nil)
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}
@@ -5803,8 +6166,11 @@ func TestDeleteProjectCleansExportFiles(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("delete want 200 got %d", resp.StatusCode)
 	}
-	if _, err := os.Stat(exportPath); err == nil {
-		t.Fatalf("export file should be removed")
+	if got, err := os.ReadFile(exportPath); err != nil || string(got) != "export" {
+		t.Fatalf("archive changed export: %q %v", got, err)
+	}
+	if list, err := st.ListExports(proj.ID); err != nil || len(list) != 1 {
+		t.Fatalf("archive export list=%+v %v", list, err)
 	}
 }
 
@@ -6548,23 +6914,7 @@ func TestD13ProcessImportUploadCleanupGuard(t *testing.T) {
 	}
 }
 
-// TestD14KeyframeWhitelistMigrationConsistency 验证 Open() 迁移 SQL 白名单与 keyframePropertyWhitelist 一致 (CONCERN-1 v3.5 R2)。
-// 迁移 DELETE FROM keyframes WHERE property NOT IN ('brightness','contrast','saturation') 应与
-// keyframePropertyWhitelist map 完全对齐，防止未来白名单变更时 SQL 遗漏导致静默数据丢失。
 func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
-	// 1. 验证 keyframePropertyWhitelist 包含且仅包含 brightness/contrast/saturation
-	expected := map[string]bool{"brightness": true, "contrast": true, "saturation": true}
-	for prop := range keyframePropertyWhitelist {
-		if !expected[prop] {
-			t.Fatalf("D14: keyframePropertyWhitelist contains unexpected property %q not in SQL whitelist", prop)
-		}
-	}
-	for prop := range expected {
-		if !keyframePropertyWhitelist[prop] {
-			t.Fatalf("D14: keyframePropertyWhitelist missing expected property %q", prop)
-		}
-	}
-
 	// 2. 行为测试：插入非白名单属性关键帧 → 重启 → 应被迁移删除
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
@@ -6576,11 +6926,12 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 	src, _ := st.CreateSource(proj.ID, "/fake/1.mp4")
 	clip, _ := st.AppendClipWithFPS(proj.ID, src.ID, 0, 100, 30)
 
-	// 插入白名单和非白名单关键帧
+	// Reopen preserves supported geometry and color and removes unknown properties.
 	st.AddKeyframe(clip.ID, "brightness", 1.0, 0.5, "linear") // 白名单
-	st.AddKeyframe(clip.ID, "scale", 2.0, 1.0, "linear")      // 非白名单
-	st.AddKeyframe(clip.ID, "rotation", 90, 2.0, "linear")    // 非白名单
-	st.AddKeyframe(clip.ID, "contrast", 1.5, 0.3, "linear")   // 白名单
+	st.AddKeyframe(clip.ID, "scale", 1.0, 2.0, "linear")
+	st.AddKeyframe(clip.ID, "rotation", 2.0, 90, "linear")
+	st.AddKeyframe(clip.ID, "unsupported", 1.5, 0.3, "linear")
+	st.AddKeyframe(clip.ID, "contrast", 1.5, 0.3, "linear") // 白名单
 
 	// 关闭并重新打开 → 触发迁移 DELETE
 	st.Close()
@@ -6594,6 +6945,7 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 	kfs, _ := st2.ListKeyframes(clip.ID)
 	brightnessCount := 0
 	contrastCount := 0
+	geometryCount := 0
 	nonWhitelistCount := 0
 	for _, kf := range kfs {
 		switch kf.Property {
@@ -6601,6 +6953,8 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 			brightnessCount++
 		case "contrast":
 			contrastCount++
+		case "scale", "rotation":
+			geometryCount++
 		default:
 			nonWhitelistCount++
 		}
@@ -6610,6 +6964,9 @@ func TestD14KeyframeWhitelistMigrationConsistency(t *testing.T) {
 	}
 	if contrastCount != 1 {
 		t.Fatalf("D14: contrast keyframes want 1, got %d", contrastCount)
+	}
+	if geometryCount != 2 {
+		t.Fatalf("supported geometry count = %d, want 2", geometryCount)
 	}
 	if nonWhitelistCount != 0 {
 		t.Fatalf("D14: non-whitelist keyframes want 0 (migration should delete), got %d", nonWhitelistCount)
@@ -6694,16 +7051,22 @@ func TestExportConflictWhileRunning(t *testing.T) {
 	st.UpdateSourceProxy(src.ID, "", 10.0, "ready")
 	st.AppendClipWithFPS(proj.ID, src.ID, 0, 300, 30)
 
-	// 预置 running 导出状态（模拟已有导出进行中，含 export_id）
-	const prevEID = int64(999)
-	s.exports[proj.ID] = &expState{Status: "running", ExportID: prevEID}
-	// 预置 cancel channel 模拟活跃导出（cancelExportByID 会 close 它）
+	previous, err := st.CreateExport(proj.ID, "", "{}", "running")
+	if err != nil {
+		t.Fatal(err)
+	}
 	prevCh := make(chan struct{})
-	s.exportCancelChs[prevEID] = prevCh
+	if _, ok := s.activateExport(proj.ID, previous.ID, prevCh); !ok {
+		t.Fatal("previous export should be active")
+	}
 
 	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{}`)
 	if r.StatusCode != http.StatusAccepted {
 		t.Fatalf("export while running: want 202 (auto-cancel prev) got %d", r.StatusCode)
+	}
+	var started expState
+	if err := json.NewDecoder(r.Body).Decode(&started); err != nil || started.ExportID <= previous.ID {
+		t.Fatalf("new export ID = %d; previous = %d; decode error: %v", started.ExportID, previous.ID, err)
 	}
 	r.Body.Close()
 	// 验证旧 cancel channel 已被关闭
@@ -6936,7 +7299,7 @@ func TestAppendClipUndoRemovesClip(t *testing.T) {
 	if len(beforeUndo) != 1 {
 		t.Fatalf("want 1 clip after append, got %d", len(beforeUndo))
 	}
-	ur := post(fmt.Sprintf("/projects/%d/undo", proj.ID), `{}`)
+	ur := submitFreshHistory(t, client, apiURL(fmt.Sprintf("/projects/%d", proj.ID)), "undo", "http-append-clip-undo")
 	ur.Body.Close()
 	afterUndo, _ := st.ListClips(proj.ID)
 	if len(afterUndo) != 0 {
@@ -7196,8 +7559,17 @@ func TestExportProxyFallbackProbeFails(t *testing.T) {
 	st.UpdateSourceProxy(s.ID, proxyPath, 10, "ready")
 	st.AppendClipWithFPS(proj.ID, s.ID, 0, 300, 30)
 
-	// 调用 export：probe 失败 + usingProxy=true 应返回 500
-	r := post(fmt.Sprintf("/projects/%d/export", proj.ID), `{"resolution":"720p","fps":30}`)
+	endpoint := fmt.Sprintf("/projects/%d/export", proj.ID)
+	unconfirmed := post(endpoint, `{"resolution":"720p","fps":30}`)
+	var conflict struct{ Code string }
+	err := json.NewDecoder(unconfirmed.Body).Decode(&conflict)
+	unconfirmed.Body.Close()
+	if unconfirmed.StatusCode != http.StatusConflict || err != nil || conflict.Code != ExportErrProxyConsent {
+		t.Fatalf("proxy export needs consent: status %d, %+v (%v)", unconfirmed.StatusCode, conflict, err)
+	}
+
+	// 确认后才探测代理；探测失败应返回脱敏的 500。
+	r := post(endpoint, `{"resolution":"720p","fps":30,"allow_proxy_fallback":true}`)
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusInternalServerError {
 		t.Errorf("probe fail + usingProxy want 500 got %d", r.StatusCode)

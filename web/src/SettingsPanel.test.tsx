@@ -1,10 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { SettingsPanel } from "./SettingsPanel";
-import { setApiBase } from "./api";
+import { health, setApiBase } from "./api";
 
-// mock ./api：仅提供 setApiBase，便于断言是否被调用
-vi.mock("./api", () => ({ setApiBase: vi.fn() }));
+vi.mock("./api", () => ({ setApiBase: vi.fn(), health: vi.fn(() => new Promise(() => {})) }));
 
 // mock ./native：setNativePref/removeNativePref/isNativePlatform 可追踪调用（审核 P1-4 双写测试）
 // v1.7 切片56: 新增 isNativePlatform mock（P1-SEC-2 原生壳强制 https 依赖）
@@ -35,6 +34,59 @@ describe("SettingsPanel (切片51)", () => {
     render(<SettingsPanel />);
     const input = screen.getByPlaceholderText("https://nas.tail-xxxx.ts.net:8080") as HTMLInputElement;
     expect(input.value).toBe("");
+  });
+
+  it("显示 NAS 实际选用的普通、4K 和代理编码方式", async () => {
+    const selected = { ok: true, encoder: "h264_qsv", encoder_4k: "hevc_qsv", proxy_encoder: "libx264" };
+    vi.mocked(health).mockResolvedValueOnce(selected);
+    render(<SettingsPanel />);
+    expect(await screen.findByText("硬件编码（h264_qsv）")).toBeVisible();
+    expect(screen.getByText("硬件编码（hevc_qsv）")).toBeVisible();
+    expect(screen.getByText("软件编码（libx264）")).toBeVisible();
+    expect(screen.getByText("普通导出")).toBeVisible();
+    expect(screen.getByText("4K 导出")).toBeVisible();
+    expect(screen.getByText("预览代理")).toBeVisible();
+  });
+
+  it("显示数据目录的写入、发布和文件标记自检结果", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: { writable: true, publication: false, xattrs: false } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("可写")).toBeVisible();
+    expect(screen.getByText("保存成片和素材")).toBeVisible();
+    expect(screen.getByText("不可用，请核对数据目录")).toBeVisible();
+    expect(screen.getByText("文件标记（扩展属性）")).toBeVisible();
+    expect(screen.getByText("不支持")).toBeVisible();
+    expect(health).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+  });
+
+  it.each([
+    [false, true, "上传素材不可用，请核对数据目录"],
+    [true, false, "保存成片不可用，请核对数据目录"],
+  ])("数据目录自检指出具体不可用的操作", async (upload, output, message) => {
+    const data = { writable: true, publication: false, upload_publication: upload, export_publication: output, xattrs: false };
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: data });
+    render(<SettingsPanel />);
+    expect(await screen.findByText(message)).toBeVisible();
+  });
+
+  it("命令目录只读时只提示带关键帧的成片不可用", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: {
+      writable: true, publication: true, upload_publication: true, export_publication: true, keyframe_export: false, xattrs: true,
+    } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("可用")).toBeVisible();
+    expect(screen.getByText("带关键帧的成片")).toBeVisible();
+    expect(screen.getByText("暂不可用，请核对数据目录")).toBeVisible();
+    expect(screen.queryByText("保存成片不可用，请核对数据目录")).toBeNull();
+  });
+
+  it("顶层只读时显示已经可用的成片保存能力", async () => {
+    vi.mocked(health).mockResolvedValueOnce({ ok: true, data_directory: {
+      writable: false, publication: false, upload_publication: false, export_publication: true, keyframe_export: true, xattrs: false,
+    } });
+    render(<SettingsPanel />);
+    expect(await screen.findByText("普通成片和带关键帧的成片均可保存")).toBeVisible();
+    expect(screen.getByText("上传素材不可用，请核对数据目录")).toBeVisible();
   });
 
   it("保存按钮调用 setApiBase + localStorage.setItem", () => {

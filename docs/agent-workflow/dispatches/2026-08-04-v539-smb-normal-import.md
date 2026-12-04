@@ -10,8 +10,8 @@
 
 ## 前置只读探测
 
-- `192.168.192.24:445` 可达，`net view \\192.168.192.24` 显示共享 `smb`。
-- `\\192.168.192.24\smb\test_video.mp4`：`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`。
+- `{lan-ip}:445` 可达，`net view \\{lan-ip}` 显示共享 `smb`。
+- `\\{lan-ip}\smb\test_video.mp4`：`2,122,580` bytes，SHA-256 `08E5A5DC54FD22623CCF6027CF09F7FF89FD6125325BB4407592034A97AEC3D7`。
 - FFprobe：H.264 `1280x720`、`30/1` fps、AAC、`90.000000` 秒。
 
 ## RED
@@ -31,7 +31,7 @@
 ```powershell
 $env:V539_SMB_TEST_PASSWORD = '由执行环境注入，不写入日志'
 pwsh -NoProfile -File .\scripts\smb-acceptance-v539.ps1 `
-  -SourcePath '\\192.168.192.24\smb\test_video.mp4' `
+  -SourcePath '\\{lan-ip}\smb\test_video.mp4' `
   -TimeoutSeconds 180
 ```
 

@@ -4,8 +4,16 @@ import type { BrowseEntry, MediaRoot } from "./api";
 import { SourcePreviewModal } from "./SourcePreviewModal";
 import { fmtDuration, fmtDims } from "./mediaFmt";
 import { isNativePlatform, pickVideoFromGallery } from "./native";
-import { withTimeout } from "./withTimeout";
 import { formatError } from "./utils/formatError";
+
+const MAX_UPLOAD_SIZE = 2 * 1024 ** 3;
+const uploadExtensions = ".mp4,.mov,.mkv,.avi,.webm,.m4v,.3gp";
+const uploadFormats = new Set(uploadExtensions.split(","));
+
+function supportsUpload(file: File): boolean {
+  return uploadFormats.has(file.name.slice(file.name.lastIndexOf(".")).toLowerCase()) &&
+    (!file.type || file.type === "application/octet-stream" || file.type.startsWith("video/"));
+}
 
 type FileMeta = {
   codec?: string;
@@ -103,19 +111,23 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     const videoFiles = entries.filter((e) => !e.is_dir && /\.(mp4|mov|avi|mkv|webm|m4v|flv|wmv|ts|mts|3gp)$/i.test(e.name));
     if (videoFiles.length === 0) return;
     const reqId = ++metaReqId.current;
-    let cancelled = false;
+    let active = true;
+    let abortBatch: (() => void) | undefined;
     const queue = videoFiles.filter((f) => !metaCache[f.path]);
     const CONCURRENCY = 4;
     async function run() {
-      while (queue.length > 0 && !cancelled && reqId === metaReqId.current) {
+      while (queue.length > 0 && active && reqId === metaReqId.current) {
         const batch = queue.splice(0, CONCURRENCY);
-        // P1-PERF-6: 用 Promise.allSettled 而非 Promise.all + try/catch，等整个批次完成
-        // P2-PERF-2: 单文件 10s 超时保护，慢文件 reject 后由 allSettled 静默跳过，不拖慢同批探测
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        abortBatch = () => { clearTimeout(timer); controller.abort(); };
         const results = await Promise.allSettled(batch.map(async (f) => {
-          const m = await withTimeout(probeFile(f.path), 10000);
+          const m = await probeFile(f.path, controller.signal);
           return { path: f.path, meta: m };
         }));
-        if (cancelled || !mountedRef.current || reqId !== metaReqId.current) return;
+        clearTimeout(timer);
+        abortBatch = undefined;
+        if (!active || !mountedRef.current || reqId !== metaReqId.current) return;
         // 批量合并：一个批次只调用一次 setState
         const newEntries: Record<string, FileMeta> = {};
         for (const r of results) {
@@ -136,7 +148,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       }
     }
     run();
-    return () => { cancelled = true; };
+    return () => { active = false; abortBatch?.(); };
   }, [entries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggle(p: string) {
@@ -151,14 +163,13 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
   // P2-SEC-5: 客户端文件大小/类型校验，避免无效上传浪费带宽
   // P2-CORR-6: onUploadComplete 移出 try，避免其抛错被误报为上传失败
   // v1.7 切片58: 审核 P1-2 修复空字符串绕过 + P1-3 扩展名白名单 + P2-3 onUploadComplete 错误包裹
-  const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500MB
   async function handleUpload(file: File) {
     if (file.size > MAX_UPLOAD_SIZE) {
-      onError?.(`文件过大: ${(file.size / 1e6).toFixed(1)}MB，上限 500MB`);
+      onError?.("文件过大，上传上限为 2 GB。");
       return;
     }
-    if (!file.type || !file.type.startsWith("video/")) {
-      onError?.(`不支持的文件类型: ${file.type || "未知"}，仅支持视频文件`);
+    if (!supportsUpload(file)) {
+      onError?.("不支持该文件格式，请选择 MP4、MOV 等视频文件。");
       return;
     }
     // P1-FE-3 (v5.9): uploadingRef 同步守卫，防止并发上传
@@ -171,7 +182,7 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
       await uploadSource(projectId, file, (pct) => setUploadPct(pct));
       uploadOk = true;
     } catch (e) {
-      onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
+      onError?.(formatError("上传失败", `未收到 ${file.name} 的上传结果。请先查看素材列表，再决定是否重试。`, e));
     } finally {
       uploadingRef.current = false;
       setUploading(false);
@@ -185,14 +196,17 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
 
   async function handleUploadMultiple(files: FileList) {
     const allFiles = Array.from(files);
-    // P2: 与单文件上传一致，过滤 !f.type（空/未知类型）和非 video/* 文件
-    const videoFiles = allFiles.filter(f => f.type && f.type.startsWith("video/"));
-    const skipped = allFiles.length - videoFiles.length;
+    const supported = allFiles.filter(supportsUpload);
+    const skipped = allFiles.length - supported.length;
     if (skipped > 0) {
       onError?.(`已跳过 ${skipped} 个非视频文件（仅支持视频格式）`);
     }
+    const videoFiles = supported.filter(file => file.size <= MAX_UPLOAD_SIZE);
+    if (supported.length !== videoFiles.length) {
+      onError?.(`已跳过 ${supported.length - videoFiles.length} 个大文件，上传上限为 2 GB。`);
+    }
     if (videoFiles.length === 0) {
-      onError?.("未找到视频文件");
+      if (supported.length === 0) onError?.("未找到视频文件");
       return;
     }
     // P1-FE-3 (v5.9): uploadingRef 同步守卫，防止并发上传
@@ -205,16 +219,12 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
     try {
       for (let i = 0; i < videoFiles.length; i++) {
         const file = videoFiles[i];
-        if (file.size > MAX_UPLOAD_SIZE) {
-          onError?.(`跳过 ${file.name}: 超过 500MB`);
-          continue;
-        }
         setUploadPct(Math.round((i / videoFiles.length) * 100));
         try {
           await uploadSource(projectId, file, () => {});
           okCount++;
         } catch (e) {
-          onError?.(formatError("上传失败", `文件 ${file.name} 上传失败。建议：稍后重试，或检查网络连接。`, e));
+          onError?.(formatError("上传失败", `未收到 ${file.name} 的上传结果。请先查看素材列表，再决定是否重试。`, e));
         }
       }
     } finally {
@@ -297,14 +307,14 @@ export const SourceBrowser = memo(function SourceBrowser({ basePath, onImport, p
             ))}
           </div>
         )}
-        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: "auto", fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择一个或多个视频文件上传" : "离线模式不可上传"}>上传文件</button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: "auto", fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择视频，每个文件最多 2 GB" : "离线模式不可上传"}>上传文件</button>
         <button onClick={() => folderInputRef.current?.click()} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "选择文件夹，批量上传其中所有视频" : "离线模式不可上传"}>📁 文件夹</button>
         {isNativePlatform() && (
           <button onClick={handlePickFromGallery} disabled={uploading || picking || !online} style={{ marginLeft: 4, fontSize: 16, padding: "6px 8px", minHeight: "var(--toolbar-min-h)", opacity: uploading || picking || !online ? 0.5 : 1 }} title={online ? "从相册选择视频" : "离线模式不可上传"}>📷 相册</button>
         )}
         <input
           type="file"
-          accept="video/*"
+          accept={uploadExtensions}
           multiple
           ref={fileInputRef}
           style={{ display: "none" }}

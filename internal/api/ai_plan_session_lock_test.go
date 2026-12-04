@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"videoeditor/internal/auth"
@@ -25,10 +26,11 @@ type fakeSessionLocker struct {
 	refreshCount int32
 }
 
-func (f *fakeSessionLocker) Acquire(projectID int64, token string) (bool, string) {
-	return true, ""
+func (f *fakeSessionLocker) Acquire(projectID int64, token string) (bool, time.Time) {
+	return true, time.Time{}
 }
-func (f *fakeSessionLocker) Release(projectID int64, token string) {}
+func (*fakeSessionLocker) Conflict(int64, string) (bool, time.Time) { return false, time.Time{} }
+func (f *fakeSessionLocker) Release(projectID int64, token string)  {}
 func (f *fakeSessionLocker) Refresh(projectID int64, token string) {
 	atomic.AddInt32(&f.refreshCount, 1)
 }

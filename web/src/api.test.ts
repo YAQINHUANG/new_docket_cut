@@ -27,6 +27,7 @@ import {
   deleteOrphanSource,
   getStorage,
   cleanupStorage,
+  transferStorage,
   setApiBase,
   isApiBaseConfigured,
   normalizeApiBase,
@@ -37,6 +38,8 @@ import {
   setSpeed,
   renameProject,
   deleteProject,
+  deleteExport,
+  deleteAllExports,
   fetchWithTimeout,
 } from "./api";
 
@@ -197,12 +200,13 @@ describe("api transform", () => {
   it("renameProject PUT 包含 credentials: include", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
-    await renameProject(1, "new-name");
+    await renameProject(1, "new-name", "42");
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/rename",
       expect.objectContaining({
         method: "PUT",
         credentials: "include",
+        headers: expect.objectContaining({ "X-History-Epoch": "42" }),
         body: JSON.stringify({ name: "new-name" }),
       }),
     );
@@ -215,6 +219,21 @@ describe("api transform", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1",
       expect.objectContaining({ method: "DELETE", credentials: "include" }),
+    );
+  });
+
+  const target = { id: 7, file: "/files/export/7.mp4" };
+  it.each([
+    { call: () => deleteExport(target), url: "/api/exports/7", body: { confirm: true, file: target.file } },
+    { call: () => deleteAllExports(7, [target]), url: "/api/projects/7/exports", body: { confirm: true, targets: [target] } },
+  ])("导出删除发送已确认目标并保留 $url 的逐条结果", async ({ call, url, body }) => {
+    const result = { results: [{ export_id: 7, outcome: "pending", reason: "completion_unconfirmed" }] };
+    const fetchMock = vi.fn().mockResolvedValue(resMock(result));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(call()).resolves.toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith(
+      url,
+      expect.objectContaining({ method: "DELETE", credentials: "include", body: JSON.stringify(body) }),
     );
   });
 });
@@ -435,7 +454,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
   interface FakeWS {
     url: string;
     onopen: (() => void) | null;
-    onclose: (() => void) | null;
+    onclose: ((event?: { code: number }) => void) | null;
     onerror: (() => void) | null;
     onmessage: ((e: { data: string }) => void) | null;
     close: () => void;
@@ -468,7 +487,7 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
       class {
         url = "";
         onopen: (() => void) | null = null;
-        onclose: (() => void) | null = null;
+        onclose: ((event?: { code: number }) => void) | null = null;
         onerror: (() => void) | null = null;
         onmessage: ((e: { data: string }) => void) | null = null;
         constructor(url: string) {
@@ -540,7 +559,8 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
 
   it("达到 MAX_RETRY=10 后不再创建新连接且不再调度 setTimeout", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const stop = connectProgress(1, () => {});
+    const exhausted = vi.fn();
+    const stop = connectProgress(1, () => {}, undefined, undefined, false, exhausted);
 
     // 连续失败 10 次，每次 onclose 后执行重连 cb（最后一次除外）
     for (let i = 0; i < 10; i++) {
@@ -557,7 +577,9 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     }
 
     // 第 10 次 onclose 后 retryCount=10，执行重连 cb 时 connect() 提前 return，不创建新 WS
+    expect(exhausted).not.toHaveBeenCalled();
     timeoutCalls[9].cb();
+    expect(exhausted).toHaveBeenCalledTimes(1);
     expect(instances.length).toBe(10);
     // 不应再调度新的 setTimeout（connect 未创建 WS 也就不会触发 onclose）
     expect(timeoutCalls.length).toBe(10);
@@ -567,12 +589,25 @@ describe("api connectProgress 指数退避 (P1-D)", () => {
     expect(warnSpy).toHaveBeenCalledWith(
       "WS reconnect gave up after",
       10,
-      "attempts; page refresh required",
+      "attempts",
     );
     expect(warnSpy).toHaveBeenCalledTimes(1);
     warnSpy.mockRestore();
 
     stop();
+  });
+
+  it("首次策略拒绝单独回报，不进入断线重试", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const authFailed = vi.fn();
+    const exhausted = vi.fn();
+    const stop = connectProgress(1, () => {}, undefined, authFailed, false, exhausted);
+    instances[0].onclose!({ code: 1008 });
+    expect(authFailed).toHaveBeenCalledTimes(1);
+    expect(exhausted).not.toHaveBeenCalled();
+    expect(timeoutCalls).toHaveLength(0);
+    stop();
+    warnSpy.mockRestore();
   });
 
   it("cleanup 设置 closed=true 阻止后续重连，并 clearTimeout 清除待重连 timer", () => {
@@ -619,23 +654,16 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
     );
   });
 
-  it("F-06: openProject 409 冲突时返回 holder", async () => {
-    // 409 响应：resMock 的 ok=false，body 含 holder
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(
-        resMock(
-          {
-            error: "project is already being edited by another session",
-            holder: "session-abc",
-          },
-          false,
-        ),
-      );
+  it("F-06: openProject 409 仅采用安全的设备名称和开始时间", async () => {
+    const started = "2026-11-30T04:00:00Z";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ holder: "unexpected-server-value", started_at: started }),
+      { status: 409 },
+    ));
     vi.stubGlobal("fetch", fetchMock);
     const r = await openProject(1);
-    // holder 字段应被解析返回
-    expect(r.holder).toBe("session-abc");
+    expect(r.holder).toBe("另一台设备");
+    expect(r.started_at).toBe(started);
     expect(r.ok).toBe(false);
   });
 
@@ -667,23 +695,18 @@ describe("api openProject/closeProject/relinkSource (F-06/F-07)", () => {
 // P0-2: 存储管理 API — deleteOrphanSource + getStorage
 // ============================================================================
 describe("api storage (P0-2)", () => {
-  it("deleteOrphanSource 调用 DELETE /projects/:pid/orphans/:sid 且返回 {ok:true}", async () => {
-    // P1-8 v3.7 R3: deleteOrphanSource 改用 j() 解析，mock 需提供 text() 方法
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue({
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true }),
-        json: async () => ({ ok: true }),
-      });
+  it("deleteOrphanSource 提交原素材路径，保留后端结果", async () => {
+    const path = "/media/example.mp4";
+    const result = { cleanup_outcome: "protected", record_removed: false };
+    const fetchMock = vi.fn().mockResolvedValue(resMock(result));
     vi.stubGlobal("fetch", fetchMock);
-    const r = await deleteOrphanSource(1, 5);
-    expect(r).toEqual({ ok: true });
-    // 切片51：DELETE 统一加 credentials: "include"
+    await expect(deleteOrphanSource(1, 5, path)).resolves.toEqual(result);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/projects/1/orphans/5",
-      expect.objectContaining({ method: "DELETE" }),
+      expect.objectContaining({
+        method: "DELETE", credentials: "include",
+        body: JSON.stringify({ confirm: true, path }),
+      }),
     );
   });
 
@@ -698,7 +721,7 @@ describe("api storage (P0-2)", () => {
         json: async () => ({}),
       });
     vi.stubGlobal("fetch", fetchMock);
-    const error = await deleteOrphanSource(1, 5).catch(
+    const error = await deleteOrphanSource(1, 5, "/media/example.mp4").catch(
       (caught: unknown) => caught,
     );
     expect(error).toMatchObject({ status: 409 });
@@ -1119,6 +1142,45 @@ describe("fetchWithTimeout (切片89a)", () => {
     await assertion;
   });
 
+  it("大文件转移在超过 130 秒后仍能完成", async () => {
+    vi.useFakeTimers();
+    AbortSignal.timeout = (ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    };
+    const result = { transferred_files: 1, status: "completed" };
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      setTimeout(() => resolve(resMock(result)), 140_000);
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const transfer = transferStorage("proxy", "/archive", "transfer-fixture").catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(140_000);
+    expect(await transfer).toEqual(result);
+    expect(fetchMock).toHaveBeenCalledWith("/api/storage/transfer", expect.objectContaining({
+      method: "POST", credentials: "include",
+      body: JSON.stringify({ category: "proxy", target_dir: "/archive", operation_id: "transfer-fixture" }),
+    }));
+  });
+
+  it("重链能收到 30 秒锁等待后的繁忙提示", async () => {
+    vi.useFakeTimers();
+    AbortSignal.timeout = (ms: number) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    };
+    const message = "数据目录繁忙，请稍后重试";
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      setTimeout(() => resolve(new Response(JSON.stringify({ error: message, code: "staging_busy" }), { status: 409 })), 30_001);
+    })));
+    const assertion = expect(relinkSource(1, 5, "/media/new.mp4")).rejects.toMatchObject({ status: 409, message, code: "staging_busy" });
+    await vi.advanceTimersByTimeAsync(30_001);
+    await assertion;
+  });
+
   it("fetchWithTimeout 正常响应不受影响", async () => {
     const fetchMock = vi.fn().mockResolvedValue(resMock({ ok: true }));
     vi.stubGlobal("fetch", fetchMock);
@@ -1231,7 +1293,7 @@ describe("api cleanupStorage 超时对齐 (v5.11.1 P1-FE-1)", () => {
       expect.objectContaining({
         method: "POST",
         credentials: "include",
-        body: JSON.stringify({ target_gb: 50 }),
+        body: JSON.stringify({ confirm: true, target_gb: 50 }),
       }),
     );
 

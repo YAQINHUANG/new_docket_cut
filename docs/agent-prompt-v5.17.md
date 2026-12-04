@@ -2,7 +2,7 @@
 
 # Agent 任务：new_docket_cut v5.17 — P-07 断点续编（resume）预研（历史）
 
-工作区：`E:\Qin\ai\new_docket_cut`  
+工作区：`{repo}`  
 语言：中文注释 / 中文用户文案 / 中文 commit message  
 **agent-workflow**：`using-agent-skills` 阶段路由 + `codex-engineering-workflows` → **feature-addition**（`references/feature-addition.md`）  
 > **本轮偏预研**：先 **research / spec-driven** 产出可行性报告与规格；仅在报告结论「值得做」且用户确认后，才做**可选最小 POC 原型**。禁止一上来写生产级 resume。  
@@ -13,10 +13,10 @@ Subagent 模型：**优先 `cursor-grok-4.5-high-fast`**；连接失败回退 `c
 
 ## 0. 阶段 0 — Skills（先读再动手）
 
-1. `C:\Users\huang\.claude\skills\using-agent-skills\SKILL.md`（阶段路由）
-2. `C:\Users\huang\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/feature-addition.md`
-3. `C:\Users\huang\.claude\skills\spec-driven-development\SKILL.md`（**本轮主路径**：契约先于代码）
-4. `C:\Users\huang\.claude\skills\test-driven-development\SKILL.md`（若做 POC 原型：先失败测试再实现）
+1. `C:\Users\{user}\.claude\skills\using-agent-skills\SKILL.md`（阶段路由）
+2. `C:\Users\{user}\.agents\skills\codex-engineering-workflows\SKILL.md` + `references/feature-addition.md`
+3. `C:\Users\{user}\.claude\skills\spec-driven-development\SKILL.md`（**本轮主路径**：契约先于代码）
+4. `C:\Users\{user}\.claude\skills\test-driven-development\SKILL.md`（若做 POC 原型：先失败测试再实现）
 5. Superpowers `verification-before-completion`（声称完成前必须有命令 + Docker 证据）
 6. 项目基线：`AGENTS.md` / `CLAUDE.md` / `CHANGELOG.md` **`[v5.16.1]`**
 7. 规格源头：`docs/superpowers/plans/2026-07-20-v5.14-p07-export-cancel-recovery-research.md` **§4 R4** + **§11.2**

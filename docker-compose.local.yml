@@ -1,4 +1,6 @@
-# 本地 Windows 开发用：移除 /dev/dri（无 Intel QSV 设备），ffmpeg 走软件编码
+# 仅供源码开发时构建本地镜像。
 services:
   app:
-    devices: !reset []
+    image: ${DOCKET_IMAGE:-docket-cut:v1.0.0-rc1}
+    build:
+      context: .

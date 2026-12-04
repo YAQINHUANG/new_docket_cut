@@ -6,14 +6,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
 )
+
+func withTestBcrypt(t *testing.T, content string) string {
+	t.Helper()
+	if !strings.Contains(content, "VALID_TEST_BCRYPT") {
+		return content
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-fixture"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(content, "VALID_TEST_BCRYPT", string(hash))
+}
 
 // writeTestConfig 将 yaml 内容写入临时文件，返回文件路径。
 func writeTestConfig(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -26,7 +40,7 @@ func TestConfigCookieSameSiteDefault(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -44,7 +58,7 @@ func TestConfigCookieSameSiteValidation(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
   cookie_samesite: "invalid"
 `)
 	_, err := Load(path)
@@ -63,7 +77,7 @@ func TestConfigCookieSameSiteNoneRequiresOrigins(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
   cookie_samesite: "none"
 `)
 	_, err := Load(path)
@@ -86,9 +100,9 @@ func TestConfigRejectsWildcardOrigin(t *testing.T) {
     - "*"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Load(path)
@@ -110,9 +124,9 @@ func TestConfigRejectsNullOriginEntry(t *testing.T) {
     - "null"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Load(path)
@@ -132,9 +146,9 @@ func TestConfigRejectsEmptyOriginEntry(t *testing.T) {
     - "https://x.com"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Load(path)
@@ -154,10 +168,10 @@ func TestConfigCookieSameSiteNoneWithOriginsPasses(t *testing.T) {
     - "https://x.com"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
   cookie_samesite: "none"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -177,10 +191,10 @@ func TestConfigCookieSameSiteStrictPasses(t *testing.T) {
   data_dir: "` + filepath.ToSlash(dir) + `"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
   cookie_samesite: "strict"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -221,7 +235,7 @@ func TestConfigFiltersInvalidExternalStorageDirs(t *testing.T) {
     - "relative/cache"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `, filepath.ToSlash(dataDir), filepath.ToSlash(mediaDir), filepath.ToSlash(validDir), filepath.ToSlash(childDir), filepath.ToSlash(filepath.Join(dataDir, "inside")), filepath.ToSlash(filePath))
 	cfg, err := Load(writeTestConfig(t, config))
 	if err != nil {
@@ -234,7 +248,7 @@ auth:
 
 // TestConfigLLMOllamaDualModels 验证 Ollama 计划模型与视觉模型配置可独立读取。
 func TestConfigLLMOllamaDualModels(t *testing.T) {
-	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"hash\"\nllm:\n  provider: \"ollama\"\n  endpoint: \"http://host.docker.internal:11434/api/generate\"\n  model: \"legacy-vision\"\n  plan_model: \"deepseek-r1:1.5b-opt\"\n  vision_model: \"qwen3-vl:4b-opt\"\n")
+	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"VALID_TEST_BCRYPT\"\nllm:\n  provider: \"ollama\"\n  endpoint: \"http://host.docker.internal:11434/api/generate\"\n  model: \"legacy-vision\"\n  plan_model: \"deepseek-r1:1.5b-opt\"\n  vision_model: \"qwen3-vl:4b-opt\"\n")
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -246,7 +260,7 @@ func TestConfigLLMOllamaDualModels(t *testing.T) {
 
 // TestConfigLLMOllamaDualModelsRemainOptional 验证旧配置未设置新字段时仍可加载。
 func TestConfigLLMOllamaDualModelsRemainOptional(t *testing.T) {
-	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"hash\"\nllm:\n  provider: \"ollama\"\n  model: \"legacy-vision\"\n")
+	path := writeTestConfig(t, "server:\n  addr: \":8080\"\n  data_dir: \"./data\"\nauth:\n  username: \"admin\"\n  password_hash: \"VALID_TEST_BCRYPT\"\nllm:\n  provider: \"ollama\"\n  model: \"legacy-vision\"\n")
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load failed: %v", err)
@@ -266,7 +280,7 @@ func TestConfigStorageDefaults(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -294,7 +308,7 @@ func TestConfigStorageMinFreeMustBeLessThanThreshold(t *testing.T) {
   storage_quota_gb: 100
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -315,7 +329,7 @@ func TestConfigStorageThresholdMustBeLessThanQuota(t *testing.T) {
   storage_quota_gb: 5
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -336,7 +350,7 @@ func TestConfigStorageQuotaZeroSkipsQuotaCheck(t *testing.T) {
   storage_quota_gb: 0
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -357,7 +371,7 @@ func TestConfigStorageValidConfigPasses(t *testing.T) {
   storage_quota_gb: 100
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -378,7 +392,7 @@ func TestConfigMediaRootsEmptyPasses(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -408,9 +422,9 @@ func TestConfigMediaRootsInsideDataDirWarns(t *testing.T) {
     - "` + filepath.ToSlash(mediaRoot) + `"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 仅警告不阻断
@@ -440,9 +454,9 @@ func TestConfigMediaRootsNonExistentPathWarns(t *testing.T) {
     - "` + filepath.ToSlash(nonExist) + `"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 仅警告不阻断
@@ -471,9 +485,9 @@ func TestConfigMediaRootsValidPasses(t *testing.T) {
     - "` + filepath.ToSlash(mediaRoot) + `"
 auth:
   username: "admin"
-  password_hash: "hash"
+  password_hash: "VALID_TEST_BCRYPT"
 `
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(withTestBcrypt(t, content)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -523,7 +537,7 @@ func TestConfigDiskAlertThresholdDefaultZero(t *testing.T) {
   data_dir: "./data"
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -544,7 +558,7 @@ func TestValidateDiskAlertThresholdQuota(t *testing.T) {
   disk_alert_threshold_gb: 100
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -567,7 +581,7 @@ func TestConfigDiskAlertThresholdLessThanQuotaPasses(t *testing.T) {
   disk_alert_threshold_gb: 20
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -587,7 +601,7 @@ func TestConfigDiskAlertThresholdZeroSkipsCheck(t *testing.T) {
   disk_alert_threshold_gb: 0
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -608,7 +622,7 @@ func TestConfigDiskAlertThresholdQuotaZeroSkipsCheck(t *testing.T) {
   disk_alert_threshold_gb: 20
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -631,7 +645,7 @@ func TestConfigStorageQuotaGBOverflowRejected(t *testing.T) {
   storage_quota_gb: 1048577
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -651,7 +665,7 @@ func TestConfigMinFreeGBOverflowRejected(t *testing.T) {
   min_free_gb: 2000000
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -667,7 +681,7 @@ func TestConfigCleanupThresholdGBOverflowRejected(t *testing.T) {
   cleanup_threshold_gb: 2000000
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -683,7 +697,7 @@ func TestConfigDiskAlertThresholdGBOverflowRejected(t *testing.T) {
   disk_alert_threshold_gb: 2000000
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -703,7 +717,7 @@ func TestConfigCleanupThresholdWithoutQuotaMinFreeExceedsThreshold(t *testing.T)
   cleanup_threshold_gb: 30
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	_, err := Load(path)
 	if err == nil {
@@ -725,7 +739,7 @@ func TestConfigCleanupThresholdWithoutQuotaValidPasses(t *testing.T) {
   cleanup_threshold_gb: 400
 auth:
   username: "admin"
-  password_hash: "$2a$10$abc"
+  password_hash: "VALID_TEST_BCRYPT"
 `)
 	cfg, err := Load(path)
 	if err != nil {
@@ -736,5 +750,38 @@ auth:
 	}
 	if cfg.Server.MinFreeGB != 20 {
 		t.Errorf("expected MinFreeGB=20 preserved, got %d", cfg.Server.MinFreeGB)
+	}
+}
+
+func TestConfigDefaultsToAutoEncoder(t *testing.T) {
+	path := writeTestConfig(t, `server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: "VALID_TEST_BCRYPT"
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FFmpeg.VCodec != "auto" {
+		t.Fatalf("default encoder = %q, want auto", cfg.FFmpeg.VCodec)
+	}
+}
+
+func TestConfigRejectsPlaceholderOrInvalidBcrypt(t *testing.T) {
+	for _, hash := range []string{"REPLACE_WITH_HASH_FROM_go_run_cmd_hashpw", "$2a$10$abc", "$2b$10$" + strings.Repeat("!", 53), "$2b$99$" + strings.Repeat(".", 53)} {
+		path := writeTestConfig(t, fmt.Sprintf(`server:
+  addr: ":8080"
+  data_dir: "./data"
+auth:
+  username: "admin"
+  password_hash: %q
+`, hash))
+		_, err := Load(path)
+		if err == nil || !strings.Contains(err.Error(), "请生成") || strings.Contains(err.Error(), hash) {
+			t.Fatalf("expected sanitized Chinese guidance, got %v", err)
+		}
 	}
 }

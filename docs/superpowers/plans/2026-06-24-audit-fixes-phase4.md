@@ -40,7 +40,7 @@ Files:
 
 - [ ] **Step 1: 确认 Reorder 无生产调用方**
 
-Run: `cd e:\Qin\ai\new_docket_cut; Select-String -Path "internal\**\*.go" -Pattern "Reorder" | Where-Object { $_.Path -notmatch "_test.go" }`
+Run: `cd {repo}; Select-String -Path "internal\**\*.go" -Pattern "Reorder" | Where-Object { $_.Path -notmatch "_test.go" }`
 Expected: 无输出（仅测试文件引用）
 
 - [ ] **Step 2: 删除 ops_test.go 中的 TestReorderACB**
@@ -79,13 +79,13 @@ func Reorder(cs []TClip, clipID int64, toIndex int) ([]TClip, error) {
 
 - [ ] **Step 4: 运行测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/timeline/ -v`
+Run: `cd {repo}; go test ./internal/timeline/ -v`
 Expected: PASS（所有剩余测试通过）
 
 - [ ] **Step 5: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/timeline/ops.go internal/timeline/ops_test.go
 git commit -m "refactor: 移除无调用方的 Reorder 死代码"
 ```
@@ -126,7 +126,7 @@ func TestClipsHaveFrameFPSColumn(t *testing.T) {
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestClipsHaveFrameFPSColumn -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestClipsHaveFrameFPSColumn -v`
 Expected: FAIL — "frame_fps column missing"
 
 - [ ] **Step 3: 在 Clip 结构体添加 FrameFPS 字段**
@@ -198,13 +198,13 @@ func (s *Store) ListClips(projectID int64) ([]Clip, error) {
 
 - [ ] **Step 6: 运行测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestClipsHaveFrameFPSColumn -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestClipsHaveFrameFPSColumn -v`
 Expected: PASS
 
 - [ ] **Step 7: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/store/store.go internal/store/store_test.go
 git commit -m "feat: clips 表新增 frame_fps 列，记录帧号对应 fps"
 ```
@@ -304,7 +304,7 @@ func TestMigrateFrameFPS_Idempotent(t *testing.T) {
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestMigrateFrameFPS -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestMigrateFrameFPS -v`
 Expected: FAIL — "MigrateFrameFPS undefined"
 
 - [ ] **Step 3: 实现 MigrateFrameFPS 函数**
@@ -365,7 +365,7 @@ func (s *Store) MigrateFrameFPS(fallbackFPS int) error {
 
 - [ ] **Step 4: 运行测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestMigrateFrameFPS -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestMigrateFrameFPS -v`
 Expected: PASS（3 个测试全部通过）
 
 - [ ] **Step 5: 在 main.go 启动时调用迁移**
@@ -381,13 +381,13 @@ Expected: PASS（3 个测试全部通过）
 
 - [ ] **Step 6: 运行全部 Go 测试确认无回归**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 7: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/store/store.go internal/store/store_test.go cmd/server/main.go
 git commit -m "feat: 历史片段 fps 迁移 — 30fps 基准换算为源真实 fps"
 ```
@@ -428,7 +428,7 @@ func TestAppendClipSetsFrameFPS(t *testing.T) {
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestAppendClipSetsFrameFPS -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestAppendClipSetsFrameFPS -v`
 Expected: FAIL — "AppendClipWithFPS undefined"
 
 - [ ] **Step 3: 实现 AppendClipWithFPS 并保留 AppendClip 兼容**
@@ -500,18 +500,18 @@ INSERT INTO clips(project_id,source_id,in_frame,out_frame,sort_order,tx,ty,scale
 
 - [ ] **Step 6: 运行测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./internal/store/ -run TestAppendClipSetsFrameFPS -v`
+Run: `cd {repo}; go test ./internal/store/ -run TestAppendClipSetsFrameFPS -v`
 Expected: PASS
 
 - [ ] **Step 7: 运行全部 Go 测试确认无回归**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 8: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/store/store.go internal/store/store_test.go internal/api/api.go
 git commit -m "feat: AppendClip 设置 frame_fps，新片段记录源真实 fps"
 ```
@@ -588,13 +588,13 @@ Files:
 
 - [ ] **Step 3: 运行全部 Go 测试确认无回归**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 4: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/api/api.go
 git commit -m "feat: pasteHandler/replaceHandler 设置 frame_fps，新片段记录源真实 fps"
 ```
@@ -688,7 +688,7 @@ describe("EditorPage paste attribute double-history", () => {
 
 - [ ] **Step 2: 运行测试确认失败或通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run src/EditorPage.paste.test.tsx`
+Run: `cd {repo}\web; npx vitest run src/EditorPage.paste.test.tsx`
 Expected: 测试可能因 mock 设置而通过或失败，关键是确认逻辑正确
 
 - [ ] **Step 3: 修复 EditorPage 粘贴属性的双重历史**
@@ -743,18 +743,18 @@ Expected: 测试可能因 mock 设置而通过或失败，关键是确认逻辑�
 
 - [ ] **Step 4: 运行前端测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run`
+Run: `cd {repo}\web; npx vitest run`
 Expected: 全部 PASS
 
 - [ ] **Step 5: 运行 TypeScript 类型检查**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx tsc -b`
+Run: `cd {repo}\web; npx tsc -b`
 Expected: 无错误
 
 - [ ] **Step 6: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add web/src/EditorPage.tsx web/src/EditorPage.paste.test.tsx
 git commit -m "fix: 粘贴属性双重历史 — skipNextDebounce 跳过防抖重复保存"
 ```
@@ -907,13 +907,13 @@ func clipsToInputs(clips []store.Clip) []store.ClipInput {
 
 - [ ] **Step 6: 运行全部 Go 测试确认无回归**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 7: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add internal/timeline/ops.go internal/store/store.go internal/api/api.go
 git commit -m "feat: TClip/ClipInput/转换函数全部传递 frame_fps，编辑操作保留 fps 标记"
 ```
@@ -955,7 +955,7 @@ describe("fps rounding consistency", () => {
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run src/timelineMath.test.ts`
+Run: `cd {repo}\web; npx vitest run src/timelineMath.test.ts`
 Expected: FAIL — 29.97 测试返回 10.01 而非 10
 
 - [ ] **Step 3: 修改 timelineMath.ts fpsOf 取整**
@@ -979,18 +979,18 @@ const clipFps = source?.fps && source.fps >= 1 ? Math.round(source.fps) : effect
 
 - [ ] **Step 5: 运行测试确认通过**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run src/timelineMath.test.ts`
+Run: `cd {repo}\web; npx vitest run src/timelineMath.test.ts`
 Expected: PASS
 
 - [ ] **Step 6: 运行全部前端测试 + 类型检查**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run; npx tsc -b`
+Run: `cd {repo}\web; npx vitest run; npx tsc -b`
 Expected: 全部 PASS
 
 - [ ] **Step 7: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add web/src/timelineMath.ts web/src/PreviewPlayer.tsx web/src/timelineMath.test.ts
 git commit -m "fix: 前端 fps 换算统一取整，与后端 effectiveFPS 一致(NTSC 源修复)"
 ```
@@ -1047,7 +1047,7 @@ Files:
 - [ ] **Step 4: 提交**
 
 ```bash
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 git add AGENTS.md CLAUDE.md docs/superpowers/plans/README.md
 git commit -m "docs: 同步文档 — V6修订记录/已知限制全部解决/路线图补录"
 ```
@@ -1058,22 +1058,22 @@ git commit -m "docs: 同步文档 — V6修订记录/已知限制全部解决/�
 
 - [ ] **Step 1: 运行全部 Go 测试**
 
-Run: `cd e:\Qin\ai\new_docket_cut; go test ./... -short`
+Run: `cd {repo}; go test ./... -short`
 Expected: 全部 PASS
 
 - [ ] **Step 2: 运行全部前端测试**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx vitest run`
+Run: `cd {repo}\web; npx vitest run`
 Expected: 全部 PASS
 
 - [ ] **Step 3: TypeScript 类型检查**
 
-Run: `cd e:\Qin\ai\new_docket_cut\web; npx tsc -b`
+Run: `cd {repo}\web; npx tsc -b`
 Expected: 无错误
 
 - [ ] **Step 4: Docker 重建并冒烟测试**
 
-Run: `cd e:\Qin\ai\new_docket_cut; docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`
+Run: `cd {repo}; docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`
 然后访问 `http://localhost:8080/health` 确认服务正常。
 Expected: 容器启动正常，健康检查返回 `{"ok":true}`
 

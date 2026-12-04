@@ -54,7 +54,7 @@
 
 ### 3.1 SEC-22-1 — DBExecForTest/DBQueryRowForTest build tag 隔离 ✅ 修复验证通过
 
-- **位置**：[internal/store/store_test_helpers.go:1-23](file:///e:/Qin/ai/new_docket_cut/internal/store/store_test_helpers.go) + [internal/store/store.go:2200-2202](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2200-L2202)
+- **位置**：[internal/store/store_test_helpers.go:1-23]({repo}/internal/store/store_test_helpers.go) + [internal/store/store.go:2200-2202]({repo}/internal/store/store.go#L2200-L2202)
 - **事实**：
   - 新文件 `store_test_helpers.go` 第 1 行为 `//go:build test`（Go 1.17+ build constraint 语法）
   - `DBExecForTest` / `DBQueryRowForTest` 两个方法已从 `store.go` 移出，原位置仅保留注释说明
@@ -73,7 +73,7 @@
 
 ### 3.2 P2-NEW-1 — COUNT 查询 SQL 注入审查 ✅ 无注入风险
 
-- **位置**：[internal/store/store.go:2184-2188](file:///e:/Qin/ai/new_docket_cut/internal/store/store.go#L2184-L2188)
+- **位置**：[internal/store/store.go:2184-2188]({repo}/internal/store/store.go#L2184-L2188)
 - **事实**：新增 SQL 查询使用占位符参数化：
 
   ```go
@@ -92,7 +92,7 @@
 
 ### 3.3 P2-NEW-2 — panic 路径 log.Printf 敏感信息审查 ✅ 无泄漏
 
-- **位置**：[internal/api/api.go:5990-5992](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5990-L5992)
+- **位置**：[internal/api/api.go:5990-5992]({repo}/internal/api/api.go#L5990-L5992)
 - **事实**：新增日志：
 
   ```go
@@ -109,7 +109,7 @@
 
 ### 3.4 PERF-TEST-1 — multi-row INSERT 占位符构造审查 ✅ 无注入风险
 
-- **位置**：[internal/api/ai_plan_cleanup_test.go:311-339](file:///e:/Qin/ai/new_docket_cut/internal/api/ai_plan_cleanup_test.go#L311-L339)（seedFailedAIPlansForTest helper）
+- **位置**：[internal/api/ai_plan_cleanup_test.go:311-339]({repo}/internal/api/ai_plan_cleanup_test.go#L311-L339)（seedFailedAIPlansForTest helper）
 - **事实**：占位符构造：
 
   ```go
@@ -135,7 +135,7 @@
 
 ### 3.5 vite.config.ts singleFork=true 安全影响审查 ✅ 无安全影响
 
-- **位置**：[web/vite.config.ts:15](file:///e:/Qin/ai/new_docket_cut/web/vite.config.ts#L15)
+- **位置**：[web/vite.config.ts:15]({repo}/web/vite.config.ts#L15)
 - **事实**：`poolOptions: { forks: { singleFork: true } }` 是 vitest 配置项，禁用文件级并发（所有测试文件在单个 fork 内串行运行）。
 - **影响**：
   1. 仅影响测试执行策略，与生产代码运行时行为无关
@@ -145,7 +145,7 @@
 
 ### 3.6 AGENTS.md 测试命令更新审查 ⚠️ 部分同步（见 P1-DOC-1）
 
-- **位置**：[AGENTS.md:155-161](file:///e:/Qin/ai/new_docket_cut/AGENTS.md#L155-L161)
+- **位置**：[AGENTS.md:155-161]({repo}/AGENTS.md#L155-L161)
 - **事实**：AGENTS.md 已正确更新：
 
   ```bash
@@ -161,7 +161,7 @@
 
 ### P1-DOC-1 — CLAUDE.md 测试命令未同步加 `-tags test`，破坏 SEC-22-1 fail-fast 假设
 
-- **位置**：[CLAUDE.md:153-160](file:///e:/Qin/ai/new_docket_cut/CLAUDE.md#L153-L160)
+- **位置**：[CLAUDE.md:153-160]({repo}/CLAUDE.md#L153-L160)
 - **事实**：
   - AGENTS.md:155 已更新为 `go test -tags test ./... -short`
   - **CLAUDE.md:155 仍是 `go test ./... -short`**（无 `-tags test`）
@@ -175,7 +175,7 @@
 - **复现依据**：
 
   ```text
-  cd e:\Qin\ai\new_docket_cut
+  cd {repo}
   go test ./internal/api/... -short    # 按 CLAUDE.md 指引（无 -tags test）
   # 期望：编译失败，错误信息含 "undefined: st.DBExecForTest"
   # 实际：编译失败（与期望一致，证明 CLAUDE.md 指引已陈旧）
@@ -194,13 +194,13 @@
   ```
 
 - **验证方法**：
-  1. 修改后 `cd e:\Qin\ai\new_docket_cut && go test -tags test ./... -short` 应通过
+  1. 修改后 `cd {repo} && go test -tags test ./... -short` 应通过
   2. `grep -n "go test" CLAUDE.md AGENTS.md` 两个文件中 `go test` 命令格式应一致
 - **P1 分级依据**：直接破坏 SEC-22-1 修复的可用性，且 CLAUDE.md 是 Claude Code 主入口文档，影响所有后续 Agent 会话。
 
 ### P2-SEC-1 — 既有 panic 日志未截断（v5.21 遗留，非 v5.23 引入）
 
-- **位置**：[internal/api/api.go:5975](file:///e:/Qin/ai/new_docket_cut/internal/api/api.go#L5975)
+- **位置**：[internal/api/api.go:5975]({repo}/internal/api/api.go#L5975)
 - **事实**：v5.23 P2-NEW-2 新增的 `log.Printf(..., planID, uerr)` 仅输出 DB error（无截断需求）。但其上方紧邻的 v5.21 既有日志 `log.Printf("runAIPlanGeneration panic planID=%d: %v", planID, r)`（line 5975）**未对 `r` 做 500 字符截断**，与同函数内 `panicMsg` 截断逻辑（line 5984-5987）不一致。
 - **影响**：
   - 若 LLM client panic 的 `r` 是 4MB 响应体（与 SEC-2 修复场景一致），整段会被写入日志文件
@@ -243,7 +243,7 @@
 
 ### P2-DOC-2 — CHANGELOG.md 历史 `go test ./... -short` 记录未更新
 
-- **位置**：[CHANGELOG.md](file:///e:/Qin/ai/new_docket_cut/CHANGELOG.md) 行 56, 163, 245, 325, 564, 711, 802, 900, 953, 999, 1073, 1109, 1163, 1180, 1221, 1244, 1264, 1285, 1305, 1326, 1347, 1368, 1391, 1413, 1436, 1459, 1486, 1512, 1562, 1728, 1792, 1829, 1898, 1924, 2006, 2051, 2075, 2083, 2115, 2159
+- **位置**：[CHANGELOG.md]({repo}/CHANGELOG.md) 行 56, 163, 245, 325, 564, 711, 802, 900, 953, 999, 1073, 1109, 1163, 1180, 1221, 1244, 1264, 1285, 1305, 1326, 1347, 1368, 1391, 1413, 1436, 1459, 1486, 1512, 1562, 1728, 1792, 1829, 1898, 1924, 2006, 2051, 2075, 2083, 2115, 2159
 - **事实**：CHANGELOG.md 内 40+ 处历史记录写 `go test ./... -short` 或 `go test ./... -count=1`，均无 `-tags test`。
 - **影响**：
   - 这些是历史版本（v4.x ~ v5.22）的测试运行记录，属「描述性内容」非「指令性内容」
@@ -266,23 +266,23 @@
 
 | 文件 | 状态 |
 |------|------|
-| `e:\Qin\ai\new_docket_cut\internal\store\store.go` | ✅ P2-NEW-1 修复正确 |
-| `e:\Qin\ai\new_docket_cut\internal\api\api.go` | ✅ P2-NEW-2 修复正确；既有 panic 日志见 P2-SEC-1 |
-| `e:\Qin\ai\new_docket_cut\internal\store\store_test_helpers.go` | ✅ SEC-22-1 修复正确 |
-| `e:\Qin\ai\new_docket_cut\internal\api\ai_plan_cleanup_test.go` | ✅ PERF-TEST-1 + P2-NEW-1 测试正确 |
-| `e:\Qin\ai\new_docket_cut\internal\api\ai_plan_async_test.go` | ✅ P2-TC-22-1 测试正确 |
-| `e:\Qin\ai\new_docket_cut\web\src\EditorPage.test.tsx` | ✅ P2-TC-22-2 测试正确（无安全维度） |
-| `e:\Qin\ai\new_docket_cut\docs\perf\abortcontroller-cpu-benchmark.md` | ✅ PERF-5-DOC-1 文档修订（无安全维度） |
-| `e:\Qin\ai\new_docket_cut\web\vite.config.ts` | ✅ V5.22-FLAKY-1 配置正确（无安全维度） |
-| `e:\Qin\ai\new_docket_cut\AGENTS.md` | ✅ 测试命令更新正确 |
+| `{repo}\internal\store\store.go` | ✅ P2-NEW-1 修复正确 |
+| `{repo}\internal\api\api.go` | ✅ P2-NEW-2 修复正确；既有 panic 日志见 P2-SEC-1 |
+| `{repo}\internal\store\store_test_helpers.go` | ✅ SEC-22-1 修复正确 |
+| `{repo}\internal\api\ai_plan_cleanup_test.go` | ✅ PERF-TEST-1 + P2-NEW-1 测试正确 |
+| `{repo}\internal\api\ai_plan_async_test.go` | ✅ P2-TC-22-1 测试正确 |
+| `{repo}\web\src\EditorPage.test.tsx` | ✅ P2-TC-22-2 测试正确（无安全维度） |
+| `{repo}\docs\perf\abortcontroller-cpu-benchmark.md` | ✅ PERF-5-DOC-1 文档修订（无安全维度） |
+| `{repo}\web\vite.config.ts` | ✅ V5.22-FLAKY-1 配置正确（无安全维度） |
+| `{repo}\AGENTS.md` | ✅ 测试命令更新正确 |
 
 ### 5.2 需修复文件
 
 | 文件 | 关联问题 | 必修性 |
 |------|---------|--------|
-| `e:\Qin\ai\new_docket_cut\CLAUDE.md` | P1-DOC-1（line 153-160 测试命令同步） | **必修**（v5.24 前） |
-| `e:\Qin\ai\new_docket_cut\internal\api\api.go` | P2-SEC-1（line 5975 panic 日志截断） | 可选（v5.24 评估） |
-| `e:\Qin\ai\new_docket_cut\CHANGELOG.md` | P2-DOC-2（顶部新增注释） | 可选（v5.24 评估） |
+| `{repo}\CLAUDE.md` | P1-DOC-1（line 153-160 测试命令同步） | **必修**（v5.24 前） |
+| `{repo}\internal\api\api.go` | P2-SEC-1（line 5975 panic 日志截断） | 可选（v5.24 评估） |
+| `{repo}\CHANGELOG.md` | P2-DOC-2（顶部新增注释） | 可选（v5.24 评估） |
 
 ---
 
@@ -291,7 +291,7 @@
 ### 6.1 SEC-22-1 build tag 验证（已执行）
 
 ```powershell
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go build -o NUL ./cmd/server
 # 退出码 0，证明生产二进制不含 DBExecForTest/DBQueryRowForTest
 ```
@@ -300,7 +300,7 @@ go build -o NUL ./cmd/server
 
 ```text
 Grep pattern: DBExecForTest|DBQueryRowForTest
-扫描范围: e:\Qin\ai\new_docket_cut\internal
+扫描范围: {repo}\internal
 结果：仅 store_test_helpers.go（定义）+ ai_plan_cleanup_test.go（_test.go 调用）+ store.go:2200（注释）。
 生产代码（api.go / main.go / 非 test store.go 函数）无调用。
 ```
@@ -309,7 +309,7 @@ Grep pattern: DBExecForTest|DBQueryRowForTest
 
 ```powershell
 # 期望失败（验证 fail-fast）：
-cd e:\Qin\ai\new_docket_cut
+cd {repo}
 go test ./internal/api/... -short
 # 期望输出: undefined: st.DBExecForTest
 

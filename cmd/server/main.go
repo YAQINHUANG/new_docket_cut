@@ -21,9 +21,29 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "verify-backup-db" {
+		if len(os.Args) != 3 {
+			log.Fatal("缺少要校验的项目数据库")
+		}
+		if err := verifyBackupDatabase(os.Args[2], os.Stderr); err != nil {
+			log.Fatal(backupDatabaseDiagnostic(err))
+		}
+		return
+	}
 	cfgPath := os.Getenv("CONFIG")
 	if cfgPath == "" {
 		cfgPath = "config.yaml"
+	}
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		// The entrypoint snapshots the effective config for this start. The
+		// Docker health process has the original container environment.
+		if _, err := os.Stat(runtimeConfigPath); err == nil {
+			cfgPath = runtimeConfigPath
+		}
+		if !checkConfiguredHealth(cfgPath) {
+			os.Exit(1)
+		}
+		return
 	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -32,15 +52,22 @@ func main() {
 	if err := os.MkdirAll(cfg.Server.DataDir, 0o755); err != nil {
 		log.Fatalf("data dir: %v", err)
 	}
-	// 启动期只清理服务自身遗留的 staging 临时目录；用户源文件、导出成品和媒体根目录不在范围内。
-	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, api.DefaultStagingCleanupAge); stagingErr != nil {
-		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
-	} else if stagingResult.Removed > 0 || stagingResult.Failed > 0 {
-		log.Printf("cleanup stale staging: removed=%d failed=%d", stagingResult.Removed, stagingResult.Failed)
-	}
-	st, err := store.Open(cfg.Server.DataDir + "/app.db")
+	dataDirectory := api.CheckDataDirectory(cfg.Server.DataDir)
+	log.Printf("data directory check writable=%t publication=%t xattrs=%t", dataDirectory.Writable, dataDirectory.Publication, dataDirectory.Xattrs)
+	st, err := store.OpenWithProjectFPS(cfg.Server.DataDir+"/app.db", cfg.Project.DefaultFPS)
 	if err != nil {
 		log.Fatalf("store: %v", err)
+	}
+	// Read project references before removing any expired staging directories.
+	if stagingResult, stagingErr := api.CleanupStaleStaging(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); stagingErr != nil {
+		log.Printf("warning: cleanup stale staging failed: %v", stagingErr)
+	} else if stagingResult.Removed+stagingResult.Protected+stagingResult.Pending+stagingResult.Failed > 0 {
+		log.Printf("cleanup stale staging: removed=%d protected=%d pending=%d failed=%d", stagingResult.Removed, stagingResult.Protected, stagingResult.Pending, stagingResult.Failed)
+	}
+	if pending, err := api.RecoverStorageTransfers(st, cfg.Server.DataDir, cfg.Server.ExternalStorageDirs); err != nil {
+		log.Fatalf("recover storage transfers: %v", err)
+	} else if pending > 0 {
+		log.Printf("storage transfers require recovery: pending=%d", pending)
 	}
 	// Store 打开后恢复 Source 删除留下的 cleanup manifest；单条物理清理失败保留为可重试状态，
 	// 不因用户媒体、外部磁盘或临时权限问题阻断服务启动。
@@ -50,14 +77,20 @@ func main() {
 		log.Printf("recovered source cleanup manifests: count=%d", cleanupN)
 	}
 	// Store 打开后再清理导入发布残留；只有数据库未引用的过期受管产物才允许删除。
-	if importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge); importErr != nil {
+	importResult, importErr := api.CleanupStaleImportArtifacts(cfg.Server.DataDir, st, api.DefaultStagingCleanupAge)
+	if importErr != nil {
 		log.Printf("warning: cleanup stale import artifacts failed: %v", importErr)
-	} else if importResult.Removed > 0 || importResult.Failed > 0 {
-		log.Printf("cleanup stale import artifacts: removed=%d failed=%d", importResult.Removed, importResult.Failed)
+	} else if importResult.Removed+importResult.Protected+importResult.Pending+importResult.Failed > 0 {
+		log.Printf("cleanup stale import artifacts: removed=%d protected=%d pending=%d failed=%d", importResult.Removed, importResult.Protected, importResult.Pending, importResult.Failed)
 	}
 	// 历史片段 fps 迁移：把 frame_fps=0 的旧片段从 30fps 基准换算为源真实 fps
 	if err := st.MigrateFrameFPS(cfg.Project.DefaultFPS); err != nil {
-		log.Printf("warning: migrate frame_fps failed: %v", err)
+		log.Fatalf("migrate frame_fps: %v", err)
+	}
+	if n, err := api.RecoverCompletedExports(st, cfg.Server.DataDir); err != nil {
+		log.Printf("warning: recover completed exports: registered=%d error=%T", n, err)
+	} else if n > 0 {
+		log.Printf("recovered completed exports: count=%d", n)
 	}
 	if exportsN, sourcesN, err := st.RecoverStaleStatus(); err != nil {
 		log.Printf("warning: recover stale status failed: %v", err)
@@ -78,9 +111,8 @@ func main() {
 	} else if cleanupN > 0 {
 		log.Printf("cleanup old ai_plans: deleted=%d (keepDays=7)", cleanupN)
 	}
-	if cfg.FFmpeg.VCodec != "" {
-		media.VideoCodec = cfg.FFmpeg.VCodec
-	}
+	encoders := media.SelectEncoders(context.Background(), cfg.FFmpeg.Bin, cfg.FFmpeg.VCodec)
+	log.Printf("编码器：成片 %s，4K 成片 %s，预览 %s", encoders.Export, encoders.Export4K, encoders.Proxy)
 	a := auth.New(cfg.Auth.Username, cfg.Auth.PasswordHash)
 	// 定期清理过期 session 与 aiSessions，避免 map 内存泄漏 (P1-测试2 + V33 P2-6)
 	// apiSrv 在下方 NewWithServer 后赋值；ticker 首次触发在 1 小时后，apiSrv 早已就绪。
@@ -115,8 +147,8 @@ func main() {
 	}
 	apiSrv, h = api.NewWithServer(api.Deps{
 		Store: st, Auth: a,
-		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe,
-		DataDir: cfg.Server.DataDir, MediaRoots: cfg.Server.MediaRoots,
+		FFmpegBin: cfg.FFmpeg.Bin, FFprobe: cfg.FFmpeg.FFprobe, Encoders: encoders,
+		DataDir: cfg.Server.DataDir, DataDirectory: dataDirectory, MediaRoots: cfg.Server.MediaRoots,
 		FPS:  cfg.Project.DefaultFPS,
 		Jobs: importQueue, WS: wsHub,
 		SessionLocker:      session.NewWithTTL(30 * time.Minute),
@@ -134,15 +166,22 @@ func main() {
 		// 配置后 serveFile/stripHandler/waveformHandler 通过 pathInAllowedDirs 同时校验 DataDir 与此列表
 		ExternalStorageDirs: cfg.Server.ExternalStorageDirs,
 	})
+	if n := apiSrv.ResumeRecoveredUploads(importResult.RecoveredUploads); n > 0 {
+		log.Printf("resumed completed uploads: count=%d", n)
+	}
 	// v5.10.1: RunStartupCleanup 已移除（回归 P-06 "系统不自动删除任何文件"）
 	mux := http.NewServeMux()
 	mux.Handle("/api/", h)
 	mux.Handle("/files/", h)
 	mux.Handle("/ws/", h)
-	mux.Handle("/health", h)
-	// v5.36 S-5-后续-1: CSPNonceInjector 包装 StaticCacheControl(FileServer)，
-	// 拦截 GET / 和 GET /index.html 注入 per-request nonce + CSP 头部；其他静态资源透传
-	mux.Handle("/", api.CSPNonceInjector("web/dist/index.html", api.StaticCacheControl(http.FileServer(http.Dir("web/dist")))))
+	instance := os.Getenv(healthInstanceEnv)
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		if instance != "" {
+			w.Header().Set(healthInstanceHeader, instance)
+		}
+		h.ServeHTTP(w, r)
+	})
+	registerWebAssets(mux, "web/dist")
 	srv := &http.Server{Addr: cfg.Server.Addr, Handler: mux}
 	log.Printf("listening on %s", cfg.Server.Addr)
 	go func() {

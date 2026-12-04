@@ -1,6 +1,6 @@
 // StoragePanel 组件测试 (P0-2 必须项)
 // 覆盖：加载态、磁盘比例显示、低空间警告、二次确认、删除 API、409 冲突、离线守卫、卸载安全
-import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // 用 vi.hoisted 声明可在 vi.mock factory 中引用的可配置 mock
@@ -16,7 +16,8 @@ const { mockGetStorage, mockDeleteOrphanSource, mockGetStorageDetails, mockClean
   mockCancelTransferStorage: vi.fn(),
 }));
 
-vi.mock("./api", () => ({
+vi.mock("./api", async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import("./api")>()).ApiError,
   getStorage: mockGetStorage,
   deleteOrphanSource: mockDeleteOrphanSource,
   getStorageDetails: mockGetStorageDetails,
@@ -67,7 +68,7 @@ describe("StoragePanel", () => {
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
     mockTransferStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
     mockTransferStorage.mockResolvedValue({ transferred_files: 0, transferred_bytes: 0, failed_files: [] });
@@ -117,26 +118,14 @@ describe("StoragePanel", () => {
     await waitFor(() => expect(screen.getByText(/（不足）/)).toBeInTheDocument());
   });
 
-  // d. 点击清理按钮触发二次确认（3 秒复位）
-  it("d. 点击清理按钮触发二次确认，3 秒后自动复位", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
-
-      render(<StoragePanel projectId={1} online={true} />);
-      await waitFor(() => expect(screen.getByText("清理")).toBeInTheDocument());
-
-      // 第一次点击 → 进入确认态，按钮变为"确认清理"
-      act(() => { fireEvent.click(screen.getByLabelText("清理孤儿素材")); });
-      expect(screen.getByText("确认清理")).toBeInTheDocument();
-
-      // 推进 3 秒 → 自动复位回"清理"
-      act(() => { vi.advanceTimersByTime(3000); });
-      expect(screen.getByText("清理")).toBeInTheDocument();
-      expect(screen.queryByText("确认清理")).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
+  it("首次点击与取消清理孤儿素材不发写请求", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
+    render(<StoragePanel projectId={1} online />);
+    fireEvent.click(await screen.findByLabelText("清理孤儿素材"));
+    expect(screen.getByText("实际永久删除的文件及对应记录不可撤销。")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(mockDeleteOrphanSource).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("清理孤儿素材")).toBeVisible();
   });
 
   // e. 确认后调用 deleteOrphanSource API
@@ -156,7 +145,7 @@ describe("StoragePanel", () => {
     });
 
     // 应调用 deleteOrphanSource(projectId=1, sid=10)
-    expect(mockDeleteOrphanSource).toHaveBeenCalledWith(1, 10);
+    expect(mockDeleteOrphanSource).toHaveBeenCalledWith(1, 10, ORPHANS[0].path);
   });
 
   // f. 409 冲突错误显示提示
@@ -184,6 +173,18 @@ describe("StoragePanel", () => {
 
   // g. 离线（online=false）时清理按钮触发只读守卫
   // 注：按钮 HTML disabled 属性未设，但 handleDelete 内部 if(!online) 守卫阻止 API 调用
+  it("删除孤儿素材后显示保留及待恢复状态", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.9, low: false, orphans: ORPHANS });
+    mockDeleteOrphanSource.mockResolvedValue({
+      cleanup_outcome: "pending", record_removed: false,
+    });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("清理孤儿素材"));
+    fireEvent.click(await screen.findByLabelText("再次点击确认清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("待恢复，素材记录已保留"));
+  });
+
   it("g. 离线（online=false）时点击清理触发只读守卫，不调用 deleteOrphanSource", async () => {
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: ORPHANS });
 
@@ -232,7 +233,7 @@ describe("StoragePanel refresh 失败 + 竞态 (P2-11/P2-12)", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
   });
@@ -295,7 +296,7 @@ describe("StoragePanel v5.10 配额+清理", () => {
     mockDeleteOrphanSource.mockReset();
     mockGetStorageDetails.mockReset();
     mockCleanupStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
     mockCleanupStorage.mockResolvedValue(DEFAULT_CLEANUP_RESULT);
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
@@ -526,8 +527,8 @@ describe("StoragePanel v5.10 配额+清理", () => {
     });
 
     await waitFor(() => expect(errors).toHaveLength(1));
-    expect(errors[0]).toContain("清理失败");
-    expect(errors[0]).toContain("建议");
+    expect(errors[0]).toContain("清理结果待核对");
+    expect(errors[0]).toContain("请查看刷新后的存储信息");
     expect(errors[0]).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at cleanupStorage/i);
   });
 });
@@ -543,7 +544,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     mockCleanupStorage.mockReset();
     // v5.12: 同样需重置 mockTransferStorage，避免跨测试 mock.calls 累积污染
     mockTransferStorage.mockReset();
-    mockDeleteOrphanSource.mockResolvedValue({ ok: true });
+    mockDeleteOrphanSource.mockResolvedValue({ cleanup_outcome: "deleted", record_removed: true });
     mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
     mockCleanupStorage.mockResolvedValue({
       deleted_files: 0,
@@ -617,7 +618,7 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     // 用 queryByText 在弹窗 DOM 内查找更精确，此处仅验证 uploads 在「分类占用详情」中存在
     expect(screen.getAllByText("上传源文件").length).toBeGreaterThanOrEqual(1);
     // export 在 normal 模式应标注「仅清理 30 天前的」
-    expect(screen.getByText(/仅清理 30 天前的导出文件/)).toBeInTheDocument();
+    expect(screen.getByText(/仅考虑 30 天前的无引用成片/)).toBeInTheDocument();
   });
 
   // v5.11-3: 「确认清理」调用 cleanupStorage + cleanupRunningRef 防双击
@@ -692,11 +693,10 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     // 紧急模式提示应显示
     expect(screen.getByText(/紧急模式/)).toBeInTheDocument();
     // export 不应标注「仅清理 30 天前的」
-    expect(screen.queryByText(/仅清理 30 天前的导出文件/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/仅考虑 30 天前的无引用成片/)).not.toBeInTheDocument();
   });
 
-  // v5.11-5: 无可清理文件时显示「无可清理文件」
-  it("v5.11-5: 无可清理文件时显示无可清理文件提示", async () => {
+  it("成片和缓存预估为空时仍提示可检查未完成上传", async () => {
     mockGetStorageDetails.mockResolvedValue({
       total_bytes: 1024 * 1024 * 80,
       free_bytes: 1024 * 1024 * 1024 * 50,
@@ -714,8 +714,19 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     act(() => { fireEvent.click(screen.getByLabelText("一键清理（点击查看预估释放空间）")); });
     await waitFor(() => expect(screen.getByText(/清理预估/)).toBeInTheDocument());
 
-    // 无可清理文件提示
-    expect(screen.getByText("无可清理文件")).toBeInTheDocument();
+    expect(screen.getByText("当前没有可预估的成片或缓存")).toBeInTheDocument();
+    expect(screen.getByText(/超过 24 小时的未完成上传/)).toBeInTheDocument();
+  });
+
+  it("上传占用暂存目录时提示等上传结束后重试", async () => {
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue(DEFAULT_DETAILS);
+    mockCleanupStorage.mockResolvedValue({ ...DEFAULT_CLEANUP_RESULT, skipped: false, upload_staging_deferred: true });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("一键清理（点击查看预估释放空间）"));
+    fireEvent.click(await screen.findByLabelText("确认执行清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("请在上传结束后重试")));
   });
 
   // ============ v5.12 P-06 转移到 HDD 测试 ============
@@ -968,6 +979,9 @@ describe("StoragePanel v5.11 清理预估弹窗", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(
       expect.stringMatching(/已转移 5 个文件.*DB 更新 5 条/),
     ));
+    const [proxy, strip] = mockTransferStorage.mock.calls;
+    expect(proxy[2]).toMatch(/^[a-f0-9]{32}$/);
+    expect(strip[2]).toBe(proxy[2]);
     expect(onSuccess.mock.calls.flat().join(" ")).not.toMatch(/失败|disk full|C:\\secret|editor\.db|server\.go/i);
     expect(onError).toHaveBeenCalledWith(expect.stringMatching(/转移失败.*建议/));
     expect(onError.mock.calls.flat().join(" ")).not.toMatch(/disk full|C:\\secret|editor\.db|server\.go|at transferStorage/i);
@@ -1021,6 +1035,18 @@ describe("StoragePanel v5.12.2 P0/P1 修复", () => {
     // 应调用 onSuccess（绿色通道），不应调用 onError
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("清理完成")));
     expect(onError).not.toHaveBeenCalledWith(expect.stringContaining("清理完成"));
+  });
+
+  it("一键清理同时报告实际释放、保护和待恢复", async () => {
+    mockCleanupStorage.mockResolvedValue({
+      deleted_files: 1, freed_bytes: 1024, protected_files: 2, pending_files: 1,
+      emergency_mode: false, categories: {},
+    });
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={1} online onSuccess={onSuccess} />);
+    fireEvent.click(await screen.findByLabelText("一键清理（点击查看预估释放空间）"));
+    fireEvent.click(await screen.findByLabelText("确认执行清理"));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.stringMatching(/已清理 1 个文件.*释放 1(?:\.0)? KB.*2 个受保护文件已保留.*1 个文件待恢复/)));
   });
 
   // v5.12.2 P1-7: target_dir 必须是绝对路径（拒绝相对路径）
@@ -1499,5 +1525,136 @@ describe("StoragePanel v5.13 P3-2 转移历史 localStorage 缓存", () => {
       // 恢复原始 setItem
       localStorage.setItem = originalSetItem;
     }
+  });
+});
+
+describe("S1 整次转移与恢复", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetStorage.mockResolvedValue({ free_ratio: 0.5, low: false, orphans: [] });
+    mockGetStorageDetails.mockResolvedValue({ ...DEFAULT_DETAILS, by_category: { proxy: 10, strip: 10 }, count_by_category: { proxy: 1, strip: 1 } });
+    mockCancelTransferStorage.mockResolvedValue({ ok: true, canceled: true });
+  });
+
+  async function startTransfer(includeStrip = true) {
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId("transfer-button"));
+    await waitFor(() => expect(screen.getByTestId("transfer-dialog")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("transfer-target-input"), { target: { value: "/synthetic/target" } });
+    const strip = within(screen.getByTestId("transfer-cat-strip")).getByRole<HTMLInputElement>("checkbox");
+    if (includeStrip !== strip.checked) fireEvent.click(strip);
+    fireEvent.click(screen.getByTestId("transfer-confirm"));
+    await waitFor(() => expect(mockTransferStorage).toHaveBeenCalledTimes(1));
+  }
+
+  it("取消后即使首类别迟到返回完成，也不请求后续类别；HTTP 页面无需 randomUUID", async () => {
+    const oldUUID = crypto.randomUUID;
+    Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      let resolve!: (value: unknown) => void;
+      mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+      const onError = vi.fn();
+      render(<StoragePanel projectId={91} online onError={onError} />);
+      await startTransfer();
+      const id = mockTransferStorage.mock.calls[0][2];
+      expect(id).toMatch(/^[a-f0-9]{32}$/);
+      fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+      await waitFor(() => expect(mockCancelTransferStorage).toHaveBeenCalledWith(id));
+      await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+      await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+      expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("后续分类未启动"));
+    } finally {
+      Object.defineProperty(crypto, "randomUUID", { value: oldUUID, configurable: true });
+    }
+  });
+
+  it("切项目后旧请求返回不能发起后续分类或污染新项目", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn(), onSuccess = vi.fn();
+    const view = render(<StoragePanel projectId={92} online onError={onError} onSuccess={onSuccess} />);
+    await startTransfer();
+    view.rerender(<StoragePanel projectId={93} online onError={onError} onSuccess={onSuccess} />);
+    await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("末个分类已完成时，迟到的取消请求不把结果显示为已取消", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn();
+    const onSuccess = vi.fn();
+    render(<StoragePanel projectId={95} online onError={onError} onSuccess={onSuccess} />);
+    await startTransfer(false);
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    await waitFor(() => expect(mockCancelTransferStorage).toHaveBeenCalledTimes(1));
+    await act(async () => resolve({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining("已转移 1 个文件"));
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("需要恢复且数据库拒绝更新时保留同一条恢复指引", async () => {
+    let resolve!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolve = r; }));
+    const onError = vi.fn();
+    render(<StoragePanel projectId={96} online onError={onError} />);
+    await startTransfer();
+    await act(async () => resolve({
+      transferred_files: 0,
+      transferred_bytes: 0,
+      failed_files: ["资产转移未完成"],
+      db_update_error: true,
+      status: "recovery_pending",
+    }));
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+    expect(mockTransferStorage).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/数据库路径更新失败.*需要恢复.*重启服务/));
+  });
+
+  it("刷新详情时结束取消交互，旧取消响应不会影响下次操作", async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveFirstCancel!: (value: unknown) => void;
+    let resolveDetails!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolveFirst = r; }));
+    mockCancelTransferStorage.mockReturnValueOnce(new Promise(r => { resolveFirstCancel = r; }));
+    render(<StoragePanel projectId={97} online />);
+    await startTransfer(false);
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    const firstId = mockTransferStorage.mock.calls[0][2];
+    mockGetStorageDetails.mockReturnValueOnce(new Promise(r => { resolveDetails = r; }));
+    await act(async () => resolveFirst({ transferred_files: 1, transferred_bytes: 10, failed_files: [], status: "completed" }));
+    expect(screen.queryByTestId("transfer-cancel-running-button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("transfer-button")).toBeDisabled();
+    await act(async () => resolveDetails({ ...DEFAULT_DETAILS, by_category: { proxy: 10, strip: 10 }, count_by_category: { proxy: 1, strip: 1 } }));
+
+    mockTransferStorage.mockClear();
+    let resolveSecond!: (value: unknown) => void;
+    mockTransferStorage.mockReturnValueOnce(new Promise(r => { resolveSecond = r; }));
+    await startTransfer(false);
+    const secondId = mockTransferStorage.mock.calls[0][2];
+    expect(secondId).not.toBe(firstId);
+    expect(screen.getByTestId("transfer-cancel-running-button")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("transfer-cancel-running-button"));
+    expect(mockCancelTransferStorage.mock.calls).toEqual([[firstId], [secondId]]);
+    await act(async () => {
+      resolveFirstCancel({ ok: true, canceled: true });
+      resolveSecond({ transferred_files: 0, transferred_bytes: 0, failed_files: [], status: "canceled" });
+    });
+    await waitFor(() => expect(screen.getByTestId("transfer-button")).not.toBeDisabled());
+  });
+
+  it("刷新后持续显示服务器恢复状态，且不泄露路径", async () => {
+    mockGetStorageDetails.mockResolvedValue({ ...DEFAULT_DETAILS, transfer_recovery_pending: 1 });
+    render(<StoragePanel projectId={94} online />);
+    const warning = await screen.findByTestId("transfer-recovery-warning");
+    expect(warning.textContent).toContain("需要恢复");
+    expect(warning.textContent).not.toContain("/synthetic");
+    fireEvent.click(screen.getByText("刷新"));
+    await waitFor(() => expect(screen.getByTestId("transfer-recovery-warning")).toBeInTheDocument());
   });
 });

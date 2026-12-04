@@ -4,7 +4,7 @@ import { Profiler } from "react";
 
 const { mockBrowse, mockProbeFile, mockUploadSource, mockPreviewModal, mockMediaRoots } = vi.hoisted(() => ({
   mockBrowse: vi.fn<(path: string) => Promise<unknown[]>>(),
-  mockProbeFile: vi.fn<(path: string) => Promise<unknown | null>>(() => Promise.resolve(null)),
+  mockProbeFile: vi.fn<(path: string, signal?: AbortSignal) => Promise<unknown | null>>(() => Promise.resolve(null)),
   mockUploadSource: vi.fn(() => Promise.resolve()),
   mockPreviewModal: vi.fn(({ path }: { path?: string; source?: unknown; onClose: () => void }) =>
     path ? <div data-testid="preview-modal" data-path={path}>preview</div> : null
@@ -196,7 +196,7 @@ describe("SourceBrowser meta probe race (P2-TEST-4)", () => {
     // 等待 /A 条目渲染
     await waitFor(() => expect(screen.getByText("vA1.mp4")).toBeInTheDocument());
     // probeFile 已对 /A 文件发起调用（pending）
-    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledWith("/A/vA1.mp4"));
+    await waitFor(() => expect(mockProbeFile).toHaveBeenCalledWith("/A/vA1.mp4", expect.any(AbortSignal)));
 
     // 点击 "B" 目录项切换到 /B
     fireEvent.click(screen.getByText("B"));
@@ -336,7 +336,7 @@ describe("SourceBrowser UX 打磨", () => {
     await waitFor(() => expect(onError).toHaveBeenCalled());
     const msg = onError.mock.calls[0][0] as string;
     expect(msg).toMatch(/上传失败：/);
-    expect(msg).toContain("建议：");
+    expect(msg).toContain("请先查看素材列表，再决定是否重试");
   });
 
   it("v5.31: 目录读取失败时 onError 收到统一格式提示（含建议）", async () => {
@@ -590,7 +590,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
     }, { timeout: 2000 });
 
     // 验证失败的文件没有显示元数据（但也不应崩溃）
-    expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4");
+    expect(mockProbeFile).toHaveBeenCalledWith("/test/fail.mp4", expect.any(AbortSignal));
   });
 
   // P2-TEST-2: 用 React.Profiler 验证 setState 次数在批量范围内（远小于 8 次）
@@ -627,7 +627,7 @@ describe("SourceBrowser metaCache 批量更新（v1.9 切片64 P1-PERF-6）", ()
 
 // ============================================================================
 // v2.2 P2-PERF-2: probeFile 单文件超时保护测试
-// 慢文件（>10s）触发 withTimeout reject，由 Promise.allSettled 静默跳过，
+// 慢文件（>10s）中止底层请求，由 Promise.allSettled 静默跳过，
 // 不拖慢同批次快速文件的元数据缓存。
 // ============================================================================
 describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
@@ -654,12 +654,12 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     ];
     mockBrowse.mockResolvedValue(entries);
     // slow.mp4 延迟 15s（超过 10s 超时阈值），fast.mp4 立即返回
-    mockProbeFile.mockImplementation((path: string) => {
+    mockProbeFile.mockImplementation((path, signal) => {
       if (path === "/test/slow.mp4") {
-        return new Promise((res) => setTimeout(
-          () => res({ codec: "h264", width: 640, height: 480, duration_sec: 5 }),
-          15000,
-        ));
+        return new Promise((resolve, reject) => {
+          setTimeout(() => resolve({ codec: "h264", width: 640, height: 480, duration_sec: 5 }), 15000);
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        });
       }
       return Promise.resolve({ codec: "h264", width: 1920, height: 1080, duration_sec: 10, fps: 30 });
     });
@@ -672,15 +672,18 @@ describe("SourceBrowser probeFile 超时保护（v2.2 P2-PERF-2）", () => {
     });
     // 两个文件的 probeFile 均已发起
     expect(mockProbeFile).toHaveBeenCalledTimes(2);
+    const signal = mockProbeFile.mock.calls.find(([path]) => path.endsWith("slow.mp4"))?.[1];
+    expect(signal?.aborted).toBe(false);
 
     // 批次内 slow.mp4 仍在等待超时，整个批次尚未 setState
     expect(screen.queryByText("1920x1080")).toBeNull();
 
-    // 推进时间 10s，触发 withTimeout 的超时 reject
+    // 推进时间 10s，触发中止
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10000);
     });
 
+    expect(signal?.aborted).toBe(true);
     // slow.mp4 超时后被 allSettled 标记为 rejected，静默跳过（不显示 640x480）
     expect(screen.queryByText("640x480")).toBeNull();
     // fast.mp4 正常缓存，元数据显示
@@ -1075,7 +1078,7 @@ describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
     // uploading 应为 false（finally 重置），上传进度条不显示
     expect(screen.queryByText(/上传中/)).toBeNull();
     // onError 应被调用报告第一个文件失败
-    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/上传失败.*v1\.mp4.*建议/));
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/上传失败.*v1\.mp4.*请先查看素材列表/));
   });
 
   // P2-5: 多文件上传过滤空类型文件（与单文件一致）
@@ -1110,4 +1113,27 @@ describe("v5.8 P2: SourceBrowser 健壮性增强", () => {
     // 2个文件被跳过
     expect(onError).toHaveBeenCalledWith(expect.stringContaining("已跳过 2 个非视频文件"));
   });
+});
+
+it("按扩展名和 2 GB 上限在手机上先校验上传", async () => {
+  mockBrowse.mockResolvedValue([]);
+  mockUploadSource.mockClear();
+  const onError = vi.fn();
+  const view = render(<SourceBrowser basePath="/test" onImport={() => {}} projectId={1} onError={onError} />);
+  await waitFor(() => expect(mockBrowse).toHaveBeenCalled());
+  const input = view.container.querySelector('input[type="file"]')!;
+  const file = (name: string, bytes: number, type = "video/mp4") => {
+    const result = new File(["fixture"], name, { type });
+    Object.defineProperty(result, "size", { value: bytes });
+    return result;
+  };
+  const maxBytes = 2 * 1024 ** 3;
+  fireEvent.change(input, { target: { files: [file("large.mp4", maxBytes + 1)] } });
+  expect(onError).toHaveBeenLastCalledWith(expect.stringContaining("2 GB"));
+  fireEvent.change(input, { target: { files: [file("wrong.xyz", 123)] } });
+  expect(onError).toHaveBeenLastCalledWith(expect.stringContaining("格式"));
+  expect(mockUploadSource).not.toHaveBeenCalled();
+  const allowed = file("clip.MP4", maxBytes, "");
+  fireEvent.change(input, { target: { files: [allowed] } });
+  expect(mockUploadSource).toHaveBeenCalledWith(1, allowed, expect.any(Function));
 });

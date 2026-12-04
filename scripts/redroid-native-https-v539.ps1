@@ -1,5 +1,5 @@
 param(
-    [string]$Serial = "192.168.192.159:5554",
+    [string]$Serial = "{lan-ip}:5554",
     [switch]$KeepArtifacts,
     [switch]$RealisticPerformance,
     [int]$MediaCommandTimeoutSeconds = 300
@@ -15,7 +15,7 @@ $OutputEncoding = $utf8NoBom
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $adb = "D:\Dev\Android\sdk\platform-tools\adb.exe"
 $openssl = "D:\msys64\ucrt64\bin\openssl.exe"
-$python = "C:\Users\huang\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe"
+$python = "C:\Users\{user}\AppData\Local\hermes\hermes-agent\venv\Scripts\python.exe"
 $ffmpeg = ""
 $ffprobe = ""
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("v539-native-https-" + [guid]::NewGuid().ToString("N"))

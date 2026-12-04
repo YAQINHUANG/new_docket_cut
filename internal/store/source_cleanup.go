@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -14,8 +15,13 @@ import (
 
 // SourceCleanupPath 描述一个待清理的 Source 物理路径。
 type SourceCleanupPath struct {
-	Path  string `json:"path"`
-	IsDir bool   `json:"is_dir"`
+	Path     string `json:"path"`
+	IsDir    bool   `json:"is_dir"`
+	Identity string `json:"identity,omitempty"`
+	// An in-memory proof supplied after the caller verifies the named file.
+	VerifiedFile        os.FileInfo `json:"-"`
+	VerifiedQuickHash   string      `json:"-"`
+	VerifiedContentHash string      `json:"-"`
 }
 
 // SourceCleanupManifest 是 Source 删除事务持久化的 cleanup 任务。
@@ -44,13 +50,15 @@ func (b *SourceCleanupBatch) Release() {
 }
 
 type sourcePathLeaseEntry struct {
-	mu   sync.RWMutex
-	refs int
+	refs  int
+	write bool
+	path  sourcePathLocation
 }
 
 type sourcePathLeaseManager struct {
 	mu      sync.Mutex
 	entries map[string]*sourcePathLeaseEntry
+	changed *sync.Cond
 }
 
 type sourcePathLeaseItem struct {
@@ -68,7 +76,9 @@ type SourcePathLease struct {
 }
 
 func newSourcePathLeaseManager() *sourcePathLeaseManager {
-	return &sourcePathLeaseManager{entries: make(map[string]*sourcePathLeaseEntry)}
+	m := &sourcePathLeaseManager{entries: make(map[string]*sourcePathLeaseEntry)}
+	m.changed = sync.NewCond(&m.mu)
+	return m
 }
 
 func (s *Store) AcquireSourcePathRead(paths []string) *SourcePathLease {
@@ -84,8 +94,9 @@ func (s *Store) AcquireSourcePathWrite(paths []SourceCleanupPath) *SourcePathLea
 }
 
 func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLease {
-	keys := make([]string, 0, len(paths))
+	locations := make([]sourcePathLocation, 0, len(paths))
 	seen := make(map[string]struct{}, len(paths))
+	stats := make(sourcePathStats)
 	for _, path := range paths {
 		key := sourcePathKey(path)
 		if key == "" {
@@ -95,53 +106,162 @@ func (s *Store) acquireSourcePathLease(paths []string, write bool) *SourcePathLe
 			continue
 		}
 		seen[key] = struct{}{}
-		keys = append(keys, key)
+		locations = append(locations, stats.location(key))
 	}
-	sort.Strings(keys)
+	sort.Slice(locations, func(i, j int) bool { return locations[i].key < locations[j].key })
 
 	lease := &SourcePathLease{manager: s.sourcePathLeases}
-	for _, key := range keys {
-		manager := s.sourcePathLeases
-		manager.mu.Lock()
-		entry := manager.entries[key]
+	m := s.sourcePathLeases
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// 同时取得整组路径，目录及成员互斥，避免逐锁取得造成锁序反转。
+	for {
+		conflict := false
+		for _, location := range locations {
+			for _, entry := range m.entries {
+				if (write || entry.write) && location.overlaps(entry.path) {
+					conflict = true
+					break
+				}
+			}
+			if conflict {
+				break
+			}
+		}
+		if !conflict {
+			break
+		}
+		m.changed.Wait()
+	}
+	for _, location := range locations {
+		entry := m.entries[location.key]
 		if entry == nil {
-			entry = &sourcePathLeaseEntry{}
-			manager.entries[key] = entry
+			entry = &sourcePathLeaseEntry{write: write, path: location}
+			m.entries[location.key] = entry
 		}
 		entry.refs++
-		manager.mu.Unlock()
-
-		if write {
-			entry.mu.Lock()
-		} else {
-			entry.mu.RLock()
-		}
-		lease.items = append(lease.items, sourcePathLeaseItem{key: key, entry: entry, write: write})
+		lease.items = append(lease.items, sourcePathLeaseItem{key: location.key, entry: entry, write: write})
 	}
 	return lease
 }
 
-// Release 释放路径 lease；重复调用不会重复解锁或减少引用计数。
+// Release 释放整个 lease；重复释放无副作用。
 func (l *SourcePathLease) Release() {
 	if l == nil {
 		return
 	}
 	l.once.Do(func() {
-		for i := len(l.items) - 1; i >= 0; i-- {
-			item := l.items[i]
-			if item.write {
-				item.entry.mu.Unlock()
-			} else {
-				item.entry.mu.RUnlock()
-			}
-			l.manager.mu.Lock()
+		l.manager.mu.Lock()
+		defer l.manager.mu.Unlock()
+		for _, item := range l.items {
 			item.entry.refs--
 			if item.entry.refs == 0 {
 				delete(l.manager.entries, item.key)
 			}
-			l.manager.mu.Unlock()
 		}
+		l.manager.changed.Broadcast()
 	})
+}
+
+// SourcePathsOverlap includes filesystem aliases of files and directories.
+func SourcePathsOverlap(a, b string) bool {
+	stats := make(sourcePathStats)
+	return stats.location(sourcePathKey(a)).overlaps(stats.location(sourcePathKey(b)))
+}
+
+type sourcePathLocation struct {
+	key     string
+	info    os.FileInfo
+	parents []os.FileInfo
+}
+
+type sourcePathStats map[string]os.FileInfo
+
+type sourceIdentityCache map[string]string
+
+func (cache sourceIdentityCache) identify(path string, stats sourcePathStats) string {
+	if identity, ok := cache[path]; ok {
+		return identity
+	}
+	var identity string
+	if path != "" {
+		if info := stats.stat(path); info != nil {
+			identity = FileEntryIdentity(path, info)
+		}
+	}
+	cache[path] = identity
+	return identity
+}
+
+// SourceFileLocation records the disk entry inspected by the caller. A
+// replacement mounted at the same path must not acquire that ownership.
+func SourceFileLocation(path string, inspected os.FileInfo) string {
+	path = sourcePathKey(path)
+	stats := make(sourcePathStats)
+	info := stats.stat(path)
+	if info == nil || !info.Mode().IsRegular() || (inspected != nil && !sameSourceFileVersion(inspected, info)) {
+		return ""
+	}
+	cache := make(sourceIdentityCache)
+	file := cache.identify(path, stats)
+	if file == "" {
+		return ""
+	}
+	return file + "|" + cache.identify(filepath.Dir(path), stats) + "|" + filepath.Base(path)
+}
+
+func identityVolume(identity string) string {
+	if i := strings.LastIndexByte(identity, '/'); i >= 0 {
+		return identity[:i]
+	}
+	return ""
+}
+
+func (stats sourcePathStats) stat(path string) os.FileInfo {
+	if info, ok := stats[path]; ok {
+		return info
+	}
+	info, _ := os.Stat(path)
+	stats[path] = info
+	return info
+}
+
+func (stats sourcePathStats) location(key string) sourcePathLocation {
+	p := sourcePathLocation{key: key}
+	if key == "" {
+		return p
+	}
+	p.info = stats.stat(key)
+	for child := key; filepath.Dir(child) != child; {
+		child = filepath.Dir(child)
+		if parent := stats.stat(child); parent != nil {
+			p.parents = append(p.parents, parent)
+		}
+	}
+	return p
+}
+
+func (p sourcePathLocation) overlaps(other sourcePathLocation) bool {
+	if p.key == "" || other.key == "" {
+		return false
+	}
+	if p.key == other.key || strings.HasPrefix(p.key, other.key+string(os.PathSeparator)) ||
+		strings.HasPrefix(other.key, p.key+string(os.PathSeparator)) ||
+		(p.info != nil && other.info != nil && os.SameFile(p.info, other.info)) {
+		return true
+	}
+	return physicalAncestor(p.info, other.parents) || physicalAncestor(other.info, p.parents)
+}
+
+func physicalAncestor(info os.FileInfo, parents []os.FileInfo) bool {
+	if info != nil && info.IsDir() {
+		for _, parent := range parents {
+			if os.SameFile(info, parent) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func sourcePathKey(path string) string {
@@ -151,6 +271,19 @@ func sourcePathKey(path string) string {
 	cleaned := filepath.Clean(path)
 	if abs, err := filepath.Abs(cleaned); err == nil {
 		cleaned = abs
+	}
+	// 发布前文件可能还不存在，仍需将其解析到相同的现有父目录。
+	for prefix := cleaned; ; prefix = filepath.Dir(prefix) {
+		real, err := filepath.EvalSymlinks(prefix)
+		if err == nil {
+			if suffix, err := filepath.Rel(prefix, cleaned); err == nil {
+				cleaned = filepath.Join(real, suffix)
+			}
+			break
+		}
+		if !os.IsNotExist(err) || filepath.Dir(prefix) == prefix {
+			break
+		}
 	}
 	if runtime.GOOS == "windows" {
 		cleaned = strings.ToLower(cleaned)
@@ -229,6 +362,22 @@ func (s *Store) MarkSourceCleanupRunning(id int64) error {
 	result, err := s.db.Exec(`UPDATE source_cleanup_jobs
 		SET status='running',attempts=attempts+1,updated_at=?
 		WHERE id=? AND status IN ('pending','failed','running')`, now, id)
+	if err != nil {
+		return err
+	}
+	return cleanupRowsAffectedError(result, id)
+}
+
+// BindSourceCleanupPaths 仅在首次执行时保存已确认的对象身份，供重启和重试使用。
+func (s *Store) BindSourceCleanupPaths(id int64, paths []SourceCleanupPath) error {
+	encoded, err := json.Marshal(paths)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := s.db.Exec(`UPDATE source_cleanup_jobs
+		SET paths_json=?,status='running',attempts=attempts+1,updated_at=?
+		WHERE id=? AND status='pending' AND attempts=0`, string(encoded), now, id)
 	if err != nil {
 		return err
 	}
@@ -347,6 +496,12 @@ func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64) (bool, *Sourc
 			lease.Release()
 			return false, nil, err
 		}
+		if err := preserveHistorySource(tx, id); err != nil {
+			_ = tx.Rollback()
+			s.mu.Unlock()
+			lease.Release()
+			return false, nil, err
+		}
 		manifest, err := insertSourceCleanupManifestTx(tx, current.ID, sourceCleanupPaths(*current))
 		if err != nil {
 			_ = tx.Rollback()
@@ -355,28 +510,12 @@ func (s *Store) DeleteOrphanSourceWithCleanup(id, projectID int64) (bool, *Sourc
 			return false, nil, err
 		}
 		s.invokeLifecycleTestHook("beforeOrphanSourceDelete")
-		result, err := tx.Exec(`DELETE FROM sources
-			WHERE id=?
-			  AND project_id=?
-			  AND NOT EXISTS (SELECT 1 FROM clips WHERE clips.source_id=?)`, id, projectID, id)
-		if err != nil {
+		deleted, err := deleteOrphanSourceTx(tx, id, projectID)
+		if err != nil || !deleted {
 			_ = tx.Rollback()
 			s.mu.Unlock()
 			lease.Release()
 			return false, nil, err
-		}
-		rows, err := result.RowsAffected()
-		if err != nil {
-			_ = tx.Rollback()
-			s.mu.Unlock()
-			lease.Release()
-			return false, nil, err
-		}
-		if rows != 1 {
-			_ = tx.Rollback()
-			s.mu.Unlock()
-			lease.Release()
-			return false, nil, nil
 		}
 		if err := tx.Commit(); err != nil {
 			s.mu.Unlock()
@@ -443,6 +582,12 @@ func (s *Store) DeleteProjectWithCleanup(id int64) (*SourceCleanupBatch, error) 
 			s.mu.Unlock()
 			lease.Release()
 			return nil, ErrProjectSourceReferencedExternally
+		}
+		if err := preserveOtherProjectHistory(tx, id); err != nil {
+			_ = tx.Rollback()
+			s.mu.Unlock()
+			lease.Release()
+			return nil, err
 		}
 		manifests := make([]SourceCleanupManifest, 0, len(current))
 		for _, src := range current {
@@ -518,4 +663,11 @@ func scanSourceCleanupManifest(scanner interface{ Scan(...any) error }) (*Source
 		return nil, fmt.Errorf("decode cleanup manifest %d: %w", manifest.ID, err)
 	}
 	return &manifest, nil
+}
+
+// ExportFileReferenced 检查在删除项目或导出记录后仍存在的受管导出引用。
+func (s *Store) ExportFileReferenced(file string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM exports WHERE file=?)", file).Scan(&exists)
+	return exists, err
 }

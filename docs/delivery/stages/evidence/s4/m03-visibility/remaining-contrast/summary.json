@@ -1,0 +1,546 @@
+{
+  "mode": "m03",
+  "gesture": "none-during-measurement",
+  "browser": "156.0.8078.79",
+  "profile": {
+    "offline": false,
+    "latency": 260,
+    "downloadThroughput": 307200,
+    "uploadThroughput": 163840,
+    "connectionType": "cellular3g"
+  },
+  "deadlineMs": 5000,
+  "calibration": {
+    "bytes": 65536,
+    "ms": 475.80000000074506,
+    "rtt": 250,
+    "downlink": 2.25
+  },
+  "errors": [],
+  "jobs": [
+    {
+      "at": 1795987925659,
+      "id": 2,
+      "status": "running"
+    },
+    {
+      "at": 1795987958779,
+      "id": 3,
+      "status": "running"
+    },
+    {
+      "at": 1795987992010,
+      "id": 4,
+      "status": "running"
+    }
+  ],
+  "measurement": "foreground-continuity",
+  "workerMode": "blocked",
+  "workerStartup": null,
+  "workerCalibration": null,
+  "mediaCalibration": {
+    "path": "/files/proxy/4_480.mp4",
+    "at": 1795987919012.6,
+    "ms": 473.5,
+    "bytes": 65536,
+    "status": 206,
+    "range": "bytes 0-65535/2712204"
+  },
+  "playbackBudget": {
+    "startupMs": 5000,
+    "windowMs": 8000,
+    "sampleMs": 200,
+    "maxGapMs": 600,
+    "repeats": 2
+  },
+  "cpuPlan": {
+    "arms": [
+      "inherited",
+      "one-cpu",
+      "one-cpu",
+      "inherited"
+    ],
+    "encoderWaitMs": 35000,
+    "settleMs": 4000,
+    "exposureIntervalMs": 400,
+    "exposureMaxCostMs": 35,
+    "minimumCpuDifference": 1
+  },
+  "profileQualified": true,
+  "mediaCalibrationRequest": "48502.12",
+  "rows": [
+    {
+      "kind": "play-anchor",
+      "load": "idle",
+      "ident": 3,
+      "frame": 80,
+      "sliderTime": "51.216998364640226",
+      "repeat": 1,
+      "loadObserved": "idle",
+      "outcome": "visible",
+      "visibleMs": 1536.6,
+      "loadingMs": 4.2,
+      "firstUpdateMs": 3.5,
+      "loadingOnFirstUpdate": true,
+      "noticeAfterPresentation": false,
+      "newMediaDuringDrag": [],
+      "class": "miss",
+      "pairObserved": "cross",
+      "dragMs": 196.3,
+      "bufferedAtRelease": false,
+      "transfers": [
+        {
+          "id": "48502.24",
+          "targetSpanBytesDuringAction": 8359,
+          "requestOffsetMs": 820.41,
+          "headersOffsetMs": 1090.01,
+          "targetPacketEndOffsetMs": 1264.84
+        }
+      ],
+      "targetPacketSpan": [
+        509503,
+        517862
+      ],
+      "requests": {
+        "oldInFlight": [
+          "48502.19"
+        ],
+        "nativeOldContinuation": [],
+        "heldOtherStarts": [],
+        "heldApplicationEvents": [],
+        "cancelledAfterRelease": [
+          "48502.19",
+          "48502.22"
+        ],
+        "releasedTargetStarts": [
+          "48502.24"
+        ],
+        "releasedTargetTransfers": [
+          "48502.24"
+        ],
+        "releasedOtherStarts": [
+          "48502.22",
+          "48502.23"
+        ],
+        "heldTimelineStarts": []
+      },
+      "rangeAttribution": {
+        "held": [],
+        "preparation": [
+          {
+            "id": "48502.19",
+            "offsetMs": -283.69,
+            "path": "/files/proxy/1_480.mp4",
+            "isTargetPath": false,
+            "isOldActivePath": true,
+            "oldActiveElement": 1,
+            "oldActiveGeneration": 1,
+            "range": "bytes=0-",
+            "firstByteInsideTargetSpan": false,
+            "priorId": null,
+            "offsetFromPriorReceivedEnd": null,
+            "appEvents": [
+              {
+                "event": "active source",
+                "at": 1795987919882.8,
+                "time": 0,
+                "state": 0,
+                "pathname": "/files/proxy/1_480.mp4",
+                "preload": "metadata",
+                "element": 1,
+                "generation": 0,
+                "path": null,
+                "src": "/files/proxy/1_480.mp4"
+              }
+            ],
+            "nativeEvents": [],
+            "attribution": "application-action-nearby"
+          }
+        ]
+      },
+      "strictHeldNetwork": "PASS"
+    },
+    {
+      "kind": "play-anchor",
+      "load": "idle",
+      "ident": 3,
+      "frame": 80,
+      "sliderTime": "51.216998364640226",
+      "repeat": 2,
+      "loadObserved": "idle",
+      "outcome": "visible",
+      "visibleMs": 1555.2,
+      "loadingMs": 3.6,
+      "firstUpdateMs": 3.3,
+      "loadingOnFirstUpdate": true,
+      "noticeAfterPresentation": false,
+      "newMediaDuringDrag": [],
+      "class": "miss",
+      "pairObserved": "cross",
+      "dragMs": 198.8,
+      "bufferedAtRelease": false,
+      "transfers": [
+        {
+          "id": "48502.50",
+          "targetSpanBytesDuringAction": 8359,
+          "requestOffsetMs": 824.82,
+          "headersOffsetMs": 1095.44,
+          "targetPacketEndOffsetMs": 1269.81
+        }
+      ],
+      "targetPacketSpan": [
+        509503,
+        517862
+      ],
+      "requests": {
+        "oldInFlight": [],
+        "nativeOldContinuation": [],
+        "heldOtherStarts": [],
+        "heldApplicationEvents": [],
+        "cancelledAfterRelease": [
+          "48502.45",
+          "48502.48"
+        ],
+        "releasedTargetStarts": [
+          "48502.50"
+        ],
+        "releasedTargetTransfers": [
+          "48502.50"
+        ],
+        "releasedOtherStarts": [
+          "48502.48",
+          "48502.49"
+        ],
+        "heldTimelineStarts": []
+      },
+      "rangeAttribution": {
+        "held": [],
+        "preparation": [
+          {
+            "id": "48502.45",
+            "offsetMs": -232.62,
+            "path": "/files/proxy/1_480.mp4",
+            "isTargetPath": false,
+            "isOldActivePath": true,
+            "oldActiveElement": 3,
+            "oldActiveGeneration": 1,
+            "range": "bytes=0-",
+            "firstByteInsideTargetSpan": false,
+            "priorId": "48502.23",
+            "offsetFromPriorReceivedEnd": -819818,
+            "appEvents": [
+              {
+                "event": "active source",
+                "at": 1795987953102.5,
+                "time": 0,
+                "state": 0,
+                "pathname": "/files/proxy/1_480.mp4",
+                "preload": "metadata",
+                "element": 3,
+                "generation": 0,
+                "path": null,
+                "src": "/files/proxy/1_480.mp4"
+              }
+            ],
+            "nativeEvents": [],
+            "attribution": "application-action-nearby"
+          }
+        ]
+      },
+      "strictHeldNetwork": "PASS"
+    },
+    {
+      "kind": "play-anchor",
+      "load": "idle",
+      "ident": 3,
+      "frame": 80,
+      "sliderTime": "51.216998364640226",
+      "repeat": 3,
+      "loadObserved": "idle",
+      "outcome": "visible",
+      "visibleMs": 1470.0,
+      "loadingMs": 2.8,
+      "firstUpdateMs": 2.6,
+      "loadingOnFirstUpdate": true,
+      "noticeAfterPresentation": false,
+      "newMediaDuringDrag": [],
+      "class": "miss",
+      "pairObserved": "cross",
+      "dragMs": 196.6,
+      "bufferedAtRelease": false,
+      "transfers": [
+        {
+          "id": "48502.75",
+          "targetSpanBytesDuringAction": 8359,
+          "requestOffsetMs": 755.16,
+          "headersOffsetMs": 1027.0,
+          "targetPacketEndOffsetMs": 1200.79
+        }
+      ],
+      "targetPacketSpan": [
+        509503,
+        517862
+      ],
+      "requests": {
+        "oldInFlight": [],
+        "nativeOldContinuation": [],
+        "heldOtherStarts": [],
+        "heldApplicationEvents": [],
+        "cancelledAfterRelease": [
+          "48502.70",
+          "48502.73"
+        ],
+        "releasedTargetStarts": [
+          "48502.75"
+        ],
+        "releasedTargetTransfers": [
+          "48502.75"
+        ],
+        "releasedOtherStarts": [
+          "48502.73",
+          "48502.74"
+        ],
+        "heldTimelineStarts": []
+      },
+      "rangeAttribution": {
+        "held": [],
+        "preparation": [
+          {
+            "id": "48502.70",
+            "offsetMs": -234.94,
+            "path": "/files/proxy/1_480.mp4",
+            "isTargetPath": false,
+            "isOldActivePath": true,
+            "oldActiveElement": 5,
+            "oldActiveGeneration": 1,
+            "range": "bytes=0-",
+            "firstByteInsideTargetSpan": false,
+            "priorId": "48502.49",
+            "offsetFromPriorReceivedEnd": -819936,
+            "appEvents": [
+              {
+                "event": "active source",
+                "at": 1795987984830,
+                "time": 0,
+                "state": 0,
+                "pathname": "/files/proxy/1_480.mp4",
+                "preload": "metadata",
+                "element": 5,
+                "generation": 0,
+                "path": null,
+                "src": "/files/proxy/1_480.mp4"
+              }
+            ],
+            "nativeEvents": [],
+            "attribution": "application-action-nearby"
+          }
+        ]
+      },
+      "strictHeldNetwork": "PASS"
+    }
+  ],
+  "statistics": {},
+  "playback": [
+    {
+      "load": "export",
+      "complexity": "textured",
+      "ident": 3,
+      "repeat": 1,
+      "workerBefore": null,
+      "workerAfter": null,
+      "arm": "one-cpu",
+      "loadObserved": "export",
+      "verdict": "PASS",
+      "reasons": [],
+      "startElement": 2,
+      "startGeneration": 1,
+      "wallMs": 8000.3,
+      "mediaSec": 7.916,
+      "rawDelta": {
+        "total": 203,
+        "dropped": 0
+      },
+      "dropped": 0,
+      "count": 203,
+      "maxCallbackGapMs": 89.1,
+      "samples": 39,
+      "presentations": 198,
+      "dropSteps": [],
+      "exposure": {
+        "samples": 20,
+        "maxGapMs": 401,
+        "maxCostMs": 4.33,
+        "baselineEdgeHits": [
+          "control",
+          "control"
+        ]
+      },
+      "meanExportCores": 0.999,
+      "exportAffinityVerified": true
+    },
+    {
+      "load": "export",
+      "complexity": "textured",
+      "ident": 3,
+      "repeat": 2,
+      "workerBefore": null,
+      "workerAfter": null,
+      "arm": "one-cpu",
+      "loadObserved": "export",
+      "verdict": "PASS",
+      "reasons": [],
+      "startElement": 4,
+      "startGeneration": 1,
+      "wallMs": 8000.9,
+      "mediaSec": 7.962,
+      "rawDelta": {
+        "total": 199,
+        "dropped": 0
+      },
+      "dropped": 0,
+      "count": 199,
+      "maxCallbackGapMs": 99.7,
+      "samples": 39,
+      "presentations": 199,
+      "dropSteps": [],
+      "exposure": {
+        "samples": 21,
+        "maxGapMs": 401,
+        "maxCostMs": 6.68,
+        "baselineEdgeHits": [
+          "control",
+          "control"
+        ]
+      },
+      "meanExportCores": 1.0,
+      "exportAffinityVerified": true
+    },
+    {
+      "load": "export",
+      "complexity": "textured",
+      "ident": 3,
+      "repeat": 3,
+      "workerBefore": null,
+      "workerAfter": null,
+      "arm": "inherited",
+      "loadObserved": "export",
+      "verdict": "FAIL",
+      "reasons": [],
+      "startElement": 6,
+      "startGeneration": 1,
+      "wallMs": 8000.3,
+      "mediaSec": 7.851,
+      "rawDelta": {
+        "total": 201,
+        "dropped": 2
+      },
+      "dropped": 2,
+      "count": 201,
+      "maxCallbackGapMs": 287.4,
+      "samples": 39,
+      "presentations": 186,
+      "dropSteps": [
+        {
+          "fromMs": 7413.7,
+          "toMs": 7685.6,
+          "drops": 2,
+          "readyState": 4
+        }
+      ],
+      "exposure": {
+        "samples": 20,
+        "maxGapMs": 427,
+        "maxCostMs": 32.91,
+        "baselineEdgeHits": [
+          "control",
+          "control"
+        ]
+      },
+      "meanExportCores": 3.279,
+      "exportAffinityVerified": true
+    }
+  ],
+  "screenshotProof": [
+    {
+      "file": "attempt-2-before.png",
+      "levels": [
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        255,
+        0,
+        0,
+        0,
+        255,
+        255,
+        2
+      ],
+      "actual": [
+        3,
+        80
+      ],
+      "expected": [
+        3,
+        80
+      ],
+      "match": true
+    },
+    {
+      "file": "attempt-3-before.png",
+      "levels": [
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        255,
+        0,
+        0,
+        0,
+        255,
+        255,
+        2
+      ],
+      "actual": [
+        3,
+        80
+      ],
+      "expected": [
+        3,
+        80
+      ],
+      "match": true
+    },
+    {
+      "file": "attempt-4-before.png",
+      "levels": [
+        0,
+        0,
+        0,
+        0,
+        255,
+        0,
+        255,
+        0,
+        0,
+        0,
+        255,
+        255,
+        2
+      ],
+      "actual": [
+        3,
+        80
+      ],
+      "expected": [
+        3,
+        80
+      ],
+      "match": true
+    }
+  ]
+}
