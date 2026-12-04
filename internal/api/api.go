@@ -224,10 +224,9 @@ type server struct {
 	// exportCmds: key=export_id，value=运行中的 ffmpeg *exec.Cmd 指针，用于 cancel 端点发送 SIGTERM/SIGKILL。
 	// exportMu: 同时保护 exportCancelChs 与 exportCmds 两个 map 的并发读写。
 	// 设计参考 v5.13 transferCancelCh（幂等 close + mutex 保护 + defer 清理），但扩展为 per-export map。
-	exportMu             sync.Mutex
-	exportCancelChs      map[int64]chan struct{}
-	exportCmds           map[int64]*exec.Cmd
-	exportPlaybackProofs sync.Map // export ID -> verified content and file identity
+	exportMu        sync.Mutex
+	exportCancelChs map[int64]chan struct{}
+	exportCmds      map[int64]*exec.Cmd
 	// contentHashMu/contentHashSem 限制异步导入请求基线 hash 的并发，避免批量导入一次性把 NAS 读满。
 	contentHashMu  sync.Mutex
 	contentHashSem chan struct{}
@@ -4809,10 +4808,6 @@ func (s *server) serveExportFile(c *gin.Context, requestName string) {
 		defer parent.Close()
 	}
 	file, expected, issue := openRegisteredExport(parent, row)
-	if file != nil && !s.verifyExportPlayback(c.Request.Context(), file, expected, row) {
-		file.Close()
-		file, issue = nil, exportFileChanged
-	}
 	if file == nil {
 		status := http.StatusForbidden
 		if issue == exportFileAbsent {

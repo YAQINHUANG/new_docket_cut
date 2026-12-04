@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -260,42 +259,6 @@ func fingerprintCompletedOutput(file *os.File, info fs.FileInfo) (string, error)
 		return "", errors.Join(errCleanupIdentity, err, statErr)
 	}
 	return "sha256:" + quick + ":" + content, nil
-}
-
-func matchesExportContent(ctx context.Context, file *os.File, info fs.FileInfo, expected string) bool {
-	hash, err := media.ContentHashFileContext(ctx, file)
-	current, statErr := file.Stat()
-	return err == nil && statErr == nil && hash == expected && sameUnchangedExportFile(info, current)
-}
-
-type exportPlaybackProof struct {
-	content string
-	info    fs.FileInfo
-}
-
-// Only playback reuses a proof for the same unchanged file. A destructive
-// operation always verifies the entire output against the stored digest.
-func (s *server) verifyExportPlayback(ctx context.Context, file *os.File, info fs.FileInfo, row *store.Export) bool {
-	_, content := exportFingerprintDigests(row.OutputFingerprint)
-	if content == "" {
-		return true
-	}
-	reusable := cleanupFileIdentity(info) != ""
-	if reusable {
-		if cached, ok := s.exportPlaybackProofs.Load(row.ID); ok {
-			proof := cached.(exportPlaybackProof)
-			if proof.content == content && sameUnchangedExportFile(proof.info, info) {
-				return true
-			}
-		}
-	}
-	if !matchesExportContent(ctx, file, info, content) {
-		return false
-	}
-	if reusable {
-		s.exportPlaybackProofs.Store(row.ID, exportPlaybackProof{content: content, info: info})
-	}
-	return true
 }
 
 func readExportCompletion(root *os.Root, id int64) (exportCompletion, string, fs.FileInfo, error) {

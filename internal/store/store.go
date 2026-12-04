@@ -1585,6 +1585,10 @@ func (s *Store) countSourcesByPaths(paths []SourceCleanupPath, exceptID int64, c
 				target.quick = sourceDigest{value: path.VerifiedQuickHash, read: path.VerifiedQuickHash != ""}
 				target.full = sourceDigest{value: path.VerifiedContentHash, read: path.VerifiedContentHash != ""}
 			}
+			if path.VerifiedQuickHash != "" && !target.full.read {
+				// A sampled export must not be read in full to rule out a legacy alias.
+				target.full = sourceDigest{err: ErrSourceReferencesUnavailable, read: true}
+			}
 			if checkOriginals && path.IsDir && target.info != nil && target.info.IsDir() {
 				// A generated thumbnail directory is flat. Check its files,
 				// including originals that were registered via an offline alias.

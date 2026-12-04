@@ -155,16 +155,16 @@ func TestRegisteredExportRejectsAReplacedFile(t *testing.T) {
 	}
 }
 
-func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
+func TestRegisteredExportRejectsAnEditInFingerprintSamples(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("requires FFmpeg to make a middle-only edit")
+		t.Skip("requires FFmpeg to make a same-size edit")
 	}
 	data := canonicalTransferTempDir(t)
 	if physicalCleanupCount(t, data, 1) == 0 {
 		t.Skip("requires confirmed physical deletion")
 	}
 	s, srv, st := rc1MediaServer(t, Deps{DataDir: data})
-	project, err := st.CreateProject("原成片中间一秒改过声音")
+	project, err := st.CreateProject("原成片开头改过声音")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
 			"-f", "lavfi", "-i", "sine=f=440:sample_rate=48000:d=5",
 			"-c:v", "libx264", "-threads:v", "1", "-c:a", "pcm_s16le"}
 		if out == edited {
-			args = append(args, "-af", "volume=0:enable='between(t,2,3)'")
+			args = append(args, "-af", "volume=0:enable='lt(t,0.5)'")
 		}
 		s3FFmpeg(t, append(args, out)...)
 	}
@@ -194,8 +194,8 @@ func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := media.QuickHash(edited); err != nil || got != head || bytes.Equal(originalBytes, editedBytes) {
-		t.Fatalf("fixture must differ only outside the sampled ranges: %v", err)
+	if got, err := media.QuickHash(edited); err != nil || got == head || len(originalBytes) != len(editedBytes) {
+		t.Fatalf("fixture must change a fingerprint sample without changing the file size: %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(data, "export"), 0o700); err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	if code, _ := historyRequest(t, client, http.MethodGet, srv.URL+row.File, ""); code != http.StatusForbidden {
-		t.Errorf("editing the middle must invalidate the previous playback verification, got %d", code)
+		t.Errorf("editing a fingerprint sample must prevent playback, got %d", code)
 	}
 	address := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
 	code, body := historyRequest(t, client, http.MethodDelete, address, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
@@ -242,8 +242,8 @@ func TestExportDeletionRejectsAnEditBetweenFingerprintSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, body = historyRequest(t, client, http.MethodDelete, address, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
-	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"ownership_unverified"`) || strings.Contains(string(body), `"relative_path"`) {
-		t.Errorf("a legacy quick digest cannot authorize deletion either: %d %s", code, body)
+	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"file_changed"`) || strings.Contains(string(body), `"relative_path"`) {
+		t.Errorf("a legacy quick digest must also protect the changed file: %d %s", code, body)
 	}
 }
 

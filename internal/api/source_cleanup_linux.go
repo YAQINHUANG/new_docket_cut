@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -79,8 +78,8 @@ func removeConfirmedCleanupEntry(parent *os.Root, name string, expected os.FileI
 	return removeCleanupEntry(parent, name, expected, "")
 }
 
-func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportFingerprint string) error {
-	return isolateAndRemoveCleanupEntry(parent, name, expected, cleanupVerification{exportFingerprint: exportFingerprint})
+func removeCleanupEntry(parent *os.Root, name string, expected os.FileInfo, exportQuickHash string) error {
+	return isolateAndRemoveCleanupEntry(parent, name, expected, cleanupVerification{exportQuickHash: exportQuickHash})
 }
 
 func removeOwnedStagingDirectory(parent *os.Root, name string, expected os.FileInfo) error {
@@ -91,13 +90,13 @@ func removeOwnedStagingDirectory(parent *os.Root, name string, expected os.FileI
 }
 
 type cleanupVerification struct {
-	exportFingerprint string
-	ownedStaging      bool
-	publishedLink     bool
+	exportQuickHash string
+	ownedStaging    bool
+	publishedLink   bool
 }
 
 func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.FileInfo, verification cleanupVerification) error {
-	verifiedEntry := verification.ownedStaging || verification.publishedLink || verification.exportFingerprint != "" && expected.Mode().IsRegular()
+	verifiedEntry := verification.ownedStaging || verification.publishedLink || verification.exportQuickHash != "" && expected.Mode().IsRegular()
 	dir, err := parent.Open(".")
 	if err != nil {
 		return err
@@ -202,12 +201,12 @@ func isolateAndRemoveCleanupEntry(parent *os.Root, name string, expected os.File
 		}
 		return nil
 	}
-	if verification.exportFingerprint != "" {
+	if verification.exportQuickHash != "" {
 		file, info, err := openRegularFileInRoot(vault, payload)
 		if err != nil {
 			return restore(errCleanupIdentity)
 		}
-		matches := os.SameFile(parked, info) && matchesExportContent(context.Background(), file, info, verification.exportFingerprint)
+		matches := os.SameFile(parked, info) && matchesQuickFingerprint(file, info, verification.exportQuickHash)
 		file.Close()
 		if !matches {
 			return restore(errCleanupIdentity)

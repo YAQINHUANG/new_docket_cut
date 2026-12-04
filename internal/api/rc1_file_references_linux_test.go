@@ -803,26 +803,27 @@ func TestReservedProxiesCannotBeOpenedThroughAliasesBeforePublication(t *testing
 	}
 }
 
-func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
-	readBytes := func() uint64 {
-		t.Helper()
-		body, err := os.ReadFile("/proc/self/io")
-		if err != nil {
-			t.Skip("requires Linux process I/O counters")
-		}
-		for line := range strings.SplitSeq(string(body), "\n") {
-			if value, ok := strings.CutPrefix(line, "rchar:"); ok {
-				count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return count
-			}
-		}
-		t.Fatal("missing rchar counter")
-		return 0
+func processReadCharacters(t *testing.T) uint64 {
+	t.Helper()
+	body, err := os.ReadFile("/proc/self/io")
+	if err != nil {
+		t.Skip("requires Linux process I/O counters")
 	}
-	s, st, data, _, request := s1Fixture(t)
+	for line := range strings.SplitSeq(string(body), "\n") {
+		if value, ok := strings.CutPrefix(line, "rchar:"); ok {
+			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return count
+		}
+	}
+	t.Fatal("missing rchar counter")
+	return 0
+}
+
+func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
+	_, st, data, _, request := s1Fixture(t)
 	p, err := st.CreateProject("备查成片")
 	if err != nil {
 		t.Fatal(err)
@@ -869,11 +870,10 @@ func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.exportPlaybackProofs.Clear()
-	before := readBytes()
+	before := processReadCharacters(t)
 	type response struct{ Deletions []store.ExportDeletion }
 	rows := requireCleanupJSON[response](t, request, fmt.Sprintf("GET /api/projects/%d/exports", p.ID), "")
-	reads := readBytes() - before
+	reads := processReadCharacters(t) - before
 	t.Logf("history read %d bytes for 128 full-only sources and 15 receipts", reads)
 	if len(rows.Deletions) != 15 || rows.Deletions[0].RelativePath == "" {
 		t.Fatalf("existing safe manual receipts must remain available: %d rows", len(rows.Deletions))
@@ -902,9 +902,9 @@ func TestManualExportHistoryDoesNotReadEveryOriginal(t *testing.T) {
 	}
 	cache := filepath.Join(data, "proxy", "unrelated.mp4")
 	s1Write(t, cache, "different file")
-	before = readBytes()
+	before = processReadCharacters(t)
 	refs, err := st.CheckSourcePathReferences([]store.SourceCleanupPath{{Path: cache}})
-	reads = readBytes() - before
+	reads = processReadCharacters(t) - before
 	t.Logf("reference check read %d bytes for eight legacy rows sharing a 1 MiB original", reads)
 	if err != nil || refs != 0 || reads > fileSize+1<<16 {
 		t.Fatalf("reference check should read the shared original once: %d bytes, %d references, %v", reads, refs, err)

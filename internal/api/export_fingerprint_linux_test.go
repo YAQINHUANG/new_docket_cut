@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,8 +14,87 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"videoeditor/internal/media"
 	"videoeditor/internal/store"
 )
+
+func TestRegisteredExportUsesOnlyQuickFingerprint(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		playback bool
+		legacy   bool
+	}{
+		{name: "playback range", playback: true},
+		{name: "delete with combined fingerprint"},
+		{name: "delete with quick fingerprint", legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := canonicalTransferTempDir(t)
+			if !tc.playback && physicalCleanupCount(t, data, 1) == 0 {
+				t.Skip("requires confirmed physical deletion")
+			}
+			_, srv, st := rc1MediaServer(t, Deps{DataDir: data})
+			client := historyTestClient(t, srv)
+			project, err := st.CreateProject("快速核对成片")
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := st.CreateExport(project.ID, exportPlaybackURL(1), "{}", "done")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(data, "export", filepath.Base(row.File))
+			s1Write(t, path, "test")
+			if err := os.Truncate(path, 8<<20); err != nil {
+				t.Fatal(err)
+			}
+			if tc.legacy {
+				quick, err := media.QuickHash(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Exec("UPDATE exports SET output_fingerprint=? WHERE id=?", quick, row.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				markExportFixtureVerified(t, st, data, row)
+			}
+
+			before := processReadCharacters(t)
+			if tc.playback {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+row.File, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Range", "bytes=0-3")
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				if err != nil || resp.StatusCode != http.StatusPartialContent || string(body) != "test" {
+					t.Fatalf("playback: HTTP %d, %q (%v)", resp.StatusCode, body, err)
+				}
+			} else {
+				endpoint := fmt.Sprintf("%s/api/exports/%d", srv.URL, row.ID)
+				code, body := historyRequest(t, client, http.MethodDelete, endpoint, fmt.Sprintf(`{"confirm":true,"file":%q}`, row.File))
+				var reply struct{ Results []store.ExportDeletion }
+				if code != http.StatusOK || json.Unmarshal(body, &reply) != nil || len(reply.Results) != 1 || reply.Results[0].Outcome != "deleted" {
+					t.Errorf("deletion: HTTP %d, %s", code, body)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("confirmed file must be removed: %v", err)
+				}
+			}
+			reads := processReadCharacters(t) - before
+			t.Logf("read %d bytes for an 8 MiB export", reads)
+			if reads > 1<<20 {
+				t.Errorf("a quick fingerprint must not read the full 8 MiB file, read %d bytes", reads)
+			}
+		})
+	}
+}
 
 func TestExportFingerprintIsSufficientWithoutXattrs(t *testing.T) {
 	if physicalCleanupCount(t, t.TempDir(), 1) == 0 {
