@@ -40,7 +40,6 @@ const {
   mockOpenProject,
   mockCloseProject,
   mockRelinkSource,
-  mockListProjects,
   mockClipStartsSec,
   mockTotalSec,
   mockClipDurSec,
@@ -88,13 +87,12 @@ const {
   mockSplitClip: vi.fn(() => Promise.resolve({})),
   mockDeleteClip: vi.fn(() => Promise.resolve({})),
   mockMergeNext: vi.fn(() => Promise.resolve({})),
-  mockPasteClipCrossProject: vi.fn<(pid: number, data: { target_project_id: number; quick_hash: string; in_frame: number; out_frame: number; after_clip_id: number }) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
+  mockPasteClipCrossProject: vi.fn<typeof import("./api").pasteClipCrossProject>(() => Promise.resolve({ clips: [] })),
   mockReorderClip: vi.fn(),
   mockMoveClipDir: vi.fn<(pid: number, cid: number, dir: number) => Promise<{ clips: unknown[] }>>(() => Promise.resolve({ clips: [] })),
   mockOpenProject: vi.fn<(pid: number) => Promise<{ ok: boolean; holder?: string }>>(() => Promise.resolve({ ok: true })),
   mockCloseProject: vi.fn<(pid: number) => Promise<{ ok: boolean }>>(() => Promise.resolve({ ok: true })),
   mockRelinkSource: vi.fn<(pid: number, sid: number, newPath: string) => Promise<{ ok: boolean }>>(() => Promise.resolve({ ok: true })),
-  mockListProjects: vi.fn<() => Promise<unknown[]>>(() => Promise.resolve([])),
   mockClipStartsSec: vi.fn<() => number[]>(() => [0]),
   mockTotalSec: vi.fn<() => number>(() => 0),
   // P1-6 v3.5: 改为可配置 mock，使 D4 测试能设小值触发真实钳制（非 virtual pass）
@@ -180,7 +178,6 @@ vi.mock("./api", async (original) => ({
   openProject: mockOpenProject,
   closeProject: mockCloseProject,
   relinkSource: mockRelinkSource,
-  listProjects: mockListProjects,
   sourceFrameURL: (pid: number, sid: number, sec: number) => `/api/projects/${pid}/sources/${sid}/frame?sec=${sec}`,
   parsePlanItems: (s: string) => {
     try {
@@ -257,7 +254,7 @@ vi.mock("./timelineMath", async (original) => ({
   clipDurSec: mockClipDurSec,
 }));
 
-import { EditorPage } from "./EditorPage";
+import { EditorPageWithClipboard as EditorPage } from "./EditorPage.test-support";
 
 // 重置所有可配置 mock 到默认行为
 const historyMetaFixture = { protocol: 1 as const, project_exists: true, edit_version: "0", history_epoch: "0" };
@@ -347,8 +344,6 @@ function resetMocks() {
   mockCloseProject.mockResolvedValue({ ok: true });
   mockRelinkSource.mockReset();
   mockRelinkSource.mockResolvedValue({ ok: true });
-  mockListProjects.mockReset();
-  mockListProjects.mockResolvedValue([]);
   mockClipStartsSec.mockReset();
   mockClipStartsSec.mockReturnValue([0]);
   mockTotalSec.mockReset();
@@ -1886,109 +1881,71 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     expect(mockCutClip).toHaveBeenCalledWith(1, 9);
   });
 
-  it("O-08: handlePasteCrossProject 调用 pasteClipCrossProject API", async () => {
-    mockListClips.mockReset();
-    // 当前项目有 1 个 clip + 1 个 source（quick_hash="abc"）
-    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
-    mockListSources.mockReset();
-    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+  it("复制源项目片段后，只向打开的目标项目提交粘贴", async () => {
+    const targetClip = { ...TEST_CLIP, id: 12, source_id: 8 };
+    mockListClips.mockImplementation((projectId: number) => Promise.resolve({
+      clips: [projectId === 1 ? TEST_CLIP : targetClip], can_undo: false, can_redo: false,
+    }));
+    mockListSources.mockImplementation((projectId: number) => Promise.resolve([
+      { id: projectId === 1 ? 5 : 8, status: "ready", duration_sec: 5, quick_hash: "abc" },
+    ]));
     mockClipAtSec.mockReturnValue(TEST_CLIP);
-    // listProjects 返回当前项目(id=1) + 目标项目(id=2)
-    mockListProjects.mockReset();
-    mockListProjects.mockResolvedValue([
-      { id: 1, name: "Current" },
-      { id: 2, name: "Target" },
-    ]);
-    mockCutClip.mockReset();
-    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await waitFor(() => expect(timelinePropsHolder.current?.sources).toEqual([
+      { id: 5, status: "ready", duration_sec: 5, quick_hash: "abc" },
+    ]));
 
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    // v5.18 P0-1: 全量套件下须等 sources 写入后再剪切，避免 quickHash="" 触发 FE-V38-012
-    await waitFor(() => {
-      const srcs = timelinePropsHolder.current!.sources as Array<{ quick_hash?: string }>;
-      expect(srcs?.some((s) => s.quick_hash === "abc")).toBe(true);
-    });
-    // 先点击「剪切」按钮设置 cutClipboard
-    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
-    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
-    // 跨项目粘贴在 !cutClipboard 时 disabled，全量套件负载下需等启用后再点
-    const btn = screen.getByText("跨项目粘贴");
-    await waitFor(() => expect(btn).not.toBeDisabled());
-    await act(async () => { fireEvent.click(btn); });
-    // 应调用 pasteClipCrossProject
-    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalled());
-    const args = mockPasteClipCrossProject.mock.calls[0];
-    expect(args[0]).toBe(1); // 当前项目 ID
-    expect(args[1].target_project_id).toBe(2); // 目标项目 ID（第一个非当前项目）
-    expect(args[1].quick_hash).toBe("abc");
+    fireEvent.click(screen.getByRole("button", { name: /^复制$/ }));
+    expect(screen.getByRole("button", { name: "跨项目粘贴" })).toBeDisabled();
+
+    mockClipAtSec.mockReturnValue(targetClip);
+    view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
+    await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(2));
+    fireEvent.click(screen.getByRole("button", { name: "跨项目粘贴" }));
+    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalledExactlyOnceWith(2, {
+      quick_hash: "abc", in_frame: 0, out_frame: 150, after_clip_id: 12,
+    }));
+    expect(mockCutClip).not.toHaveBeenCalled();
   });
 
-  // v5.18 P0-3: 剪切时 sources 尚未带 hash，粘贴时已就绪 → 按 sourceId 回退解析仍调用 API
-  it("v5.18: 剪切时 quickHash 空、粘贴时 sources 已有 hash 仍可跨项目粘贴", async () => {
-    mockListClips.mockReset();
-    mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
-    mockListSources.mockReset();
-    // 首次加载无 quick_hash（模拟迟到）；后续 refresh 带上 hash
-    mockListSources
-      .mockResolvedValueOnce([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }])
-      .mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4", quick_hash: "abc" }]);
+  it("复制时尚无指纹，切到空项目粘贴时向源项目补查", async () => {
+    let sourceHash = "";
+    mockListClips.mockImplementation((projectId: number) => Promise.resolve({
+      clips: projectId === 1 ? [TEST_CLIP] : [], can_undo: false, can_redo: false,
+    }));
+    mockListSources.mockImplementation((projectId: number) => Promise.resolve(
+      projectId === 1 ? [{ id: 5, status: "ready", duration_sec: 5, quick_hash: sourceHash }] : [],
+    ));
     mockClipAtSec.mockReturnValue(TEST_CLIP);
-    mockListProjects.mockReset();
-    mockListProjects.mockResolvedValue([
-      { id: 1, name: "Current" },
-      { id: 2, name: "Target" },
-    ]);
-    mockCutClip.mockReset();
-    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await screen.findByRole("button", { name: /^复制$/ });
+    fireEvent.click(screen.getByRole("button", { name: /^复制$/ }));
 
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    await waitFor(() => {
-      const srcs = timelinePropsHolder.current!.sources as Array<{ id: number }>;
-      expect(srcs?.some((s) => s.id === 5)).toBe(true);
-    });
-    // 此时 source 无 hash → 剪切写入空 quickHash
-    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
-    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
-    // cut 后的 refresh 会拉到带 hash 的 sources
-    await waitFor(() => {
-      const srcs = timelinePropsHolder.current!.sources as Array<{ quick_hash?: string }>;
-      expect(srcs?.some((s) => s.quick_hash === "abc")).toBe(true);
-    });
-    const btn = screen.getByText("跨项目粘贴");
-    await waitFor(() => expect(btn).not.toBeDisabled());
-    await act(async () => { fireEvent.click(btn); });
-    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalled());
-    expect(mockPasteClipCrossProject.mock.calls[0][1].quick_hash).toBe("abc");
+    sourceHash = "abc";
+    mockClipAtSec.mockReturnValue(null);
+    view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
+    await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(2));
+    mockListSources.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "跨项目粘贴" }));
+    await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalledExactlyOnceWith(2, {
+      quick_hash: "abc", in_frame: 0, out_frame: 150, after_clip_id: 0,
+    }));
+    expect(mockListSources).toHaveBeenCalledWith(1);
   });
 
-  // v3.8 FE-V38-012: quickHash 为空时应阻止跨项目粘贴并提示错误
-  it("FE-V38-012: quick_hash 为空时阻止跨项目粘贴", async () => {
-    mockListClips.mockReset();
+  it("源项目的素材始终没有指纹时提示原因并停止跨项目粘贴", async () => {
     mockListClips.mockResolvedValue({ clips: [TEST_CLIP], can_undo: false, can_redo: false });
-    // source 无 quick_hash 字段（且始终无 hash，回退也失败）
-    mockListSources.mockReset();
-    mockListSources.mockResolvedValue([{ id: 5, status: "ready", proxy_path: "/data/p/5.mp4", duration_sec: 5, path: "/media/a.mp4" }]);
+    mockListSources.mockResolvedValue([{ id: 5, status: "ready", duration_sec: 5 }]);
     mockClipAtSec.mockReturnValue(TEST_CLIP);
-    mockCutClip.mockReset();
-    mockCutClip.mockResolvedValue({ clips: [TEST_CLIP] });
+    const view = render(<EditorPage projectId={1} onBack={() => {}} />);
+    await screen.findByRole("button", { name: /^复制$/ });
+    fireEvent.click(screen.getByRole("button", { name: /^复制$/ }));
 
-    render(<EditorPage projectId={1} onBack={() => {}} />);
-    await waitFor(() => expect(timelinePropsHolder.current).not.toBeNull());
-    await waitFor(() => {
-      const srcs = timelinePropsHolder.current!.sources as Array<{ id: number }>;
-      expect(srcs?.some((s) => s.id === 5)).toBe(true);
-    });
-    // 先点击「剪切」按钮设置 cutClipboard（quickHash 为空）
-    await act(async () => { fireEvent.click(screen.getByText("剪切")); });
-    await waitFor(() => expect(screen.getByText("已剪切")).toBeInTheDocument());
-    const btn = screen.getByText("跨项目粘贴");
-    await act(async () => { fireEvent.click(btn); });
-    // 不应调用 API
+    view.rerender(<EditorPage projectId={2} onBack={() => {}} />);
+    await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(2));
+    fireEvent.click(screen.getByRole("button", { name: "跨项目粘贴" }));
+    await screen.findByText("源文件缺少快速哈希，无法跨项目粘贴");
     expect(mockPasteClipCrossProject).not.toHaveBeenCalled();
-    // 应显示错误提示
-    await waitFor(() => expect(screen.getByText("源文件缺少快速哈希，无法跨项目粘贴")).toBeTruthy());
   });
 });
 

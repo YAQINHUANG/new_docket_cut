@@ -27,7 +27,7 @@ vi.mock("./api", async (orig) => {
   };
 });
 
-import { EditorPage } from "./EditorPage";
+import { EditorPageWithClipboard as EditorPage } from "./EditorPage.test-support";
 
 describe("EditorPage 分组按钮使能(审核 P0)", () => {
   beforeEach(() => { vi.clearAllMocks(); });

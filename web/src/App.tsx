@@ -3,7 +3,7 @@ import "./app.css";
 import { AuthError, isApiBaseConfigured, listProjects } from "./api";
 import { LoginPage } from "./LoginPage";
 import { ProjectsPage } from "./ProjectsPage";
-import { EditorPage } from "./EditorPage";
+import { EditorPage, type ClipClipboard } from "./EditorPage";
 import { SettingsPanel } from "./SettingsPanel";
 import { isNativePlatform } from "./native";
 import { useLowBandwidth } from "./useLowBandwidth";
@@ -38,6 +38,7 @@ function AppContent() {
   // null=正在用 cookie 探测会话；避免刷新后有有效 cookie 仍强制登录 (v5.5 P1-FE-1)
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [projectId, setProjectId] = useState<number | null>(null);
+  const [clipClipboard, setClipClipboard] = useState<ClipClipboard | null>(null);
   // v5.6 P1-FE-2: 网络错误不误判为未登录
   const [bootError, setBootError] = useState(false);
   const [bootRetry, setBootRetry] = useState(0);
@@ -72,6 +73,7 @@ function AppContent() {
   const handleLogout = useCallback(() => {
     setAuthed(false);
     setProjectId(null);
+    setClipClipboard(null);
   }, []);
 
   if (bootError) {
@@ -90,5 +92,6 @@ function AppContent() {
   }
   if (!authed) return <LoginPage onLoggedIn={() => setAuthed(true)} />;
   if (projectId == null) return <ProjectsPage onOpen={setProjectId} onLogout={handleLogout} />;
-  return <EditorPage projectId={projectId} onBack={() => setProjectId(null)} />;
+  return <EditorPage projectId={projectId} onBack={() => setProjectId(null)}
+    clipClipboard={clipClipboard} setClipClipboard={setClipClipboard} />;
 }

@@ -296,11 +296,11 @@ export const pasteClip = (
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(
     j<{ clips: Clip[] }>,
   );
-// O-08 跨项目粘贴：通过 quick_hash 在 target_project_id 项目查找匹配源后插入到当前项目
+// O-08 跨项目粘贴：通过 quick_hash 匹配素材并插入 pid 项目，默认在 pid 内匹配。
 export const pasteClipCrossProject = (
   pid: number,
   data: {
-    target_project_id: number;
+    target_project_id?: number;
     quick_hash: string;
     in_frame: number;
     out_frame: number;

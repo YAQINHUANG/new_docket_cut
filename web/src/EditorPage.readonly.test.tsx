@@ -28,7 +28,7 @@ vi.mock("./api", async (orig) => {
   };
 });
 
-import { EditorPage } from "./EditorPage";
+import { EditorPageWithClipboard as EditorPage } from "./EditorPage.test-support";
 
 describe("EditorPage readonly", () => {
   beforeEach(() => { vi.clearAllMocks(); });

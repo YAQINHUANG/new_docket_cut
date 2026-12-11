@@ -15,7 +15,7 @@ import { listSources, listClips, importSource, appendClip, pasteClip,
   listMarkers, addMarker as apiAddMarker, deleteMarker as apiDeleteMarker,
   generateAIPlan, applyAIPlan, rejectAIPlan, parsePlanItems, getAIPlanStatus, getAIPlanLightweightStatus,
   getAISuggestion, acceptAISuggestion, rejectAISuggestion,
-  cutClip, pasteClipCrossProject, listProjects,
+  cutClip, pasteClipCrossProject,
   openProject, closeProject, relinkSource, type OpenProjectResult, withEditEpoch, apiUrl, requestDeadline, ApiError } from "./api";
 import { OfflineBanner } from "./OfflineBanner";
 import { StatusToasts } from "./StatusToasts";
@@ -172,7 +172,36 @@ function confirmedHistory(result: HistoryState, intent: HistoryIntent): boolean 
       BigInt(meta.edit_version) >= BigInt(r.edit_version) && BigInt(meta.history_epoch) >= BigInt(r.history_epoch)));
 }
 
-export function EditorPage({ projectId, onBack }: { projectId: number; onBack: () => void }) {
+export type ClipClipboard = {
+  projectId: number;
+  sourceId: number;
+  inFrame: number;
+  outFrame: number;
+  quickHash: string;
+  freezeDuration?: number;
+  reverse?: boolean;
+};
+
+function copyClip(projectId: number, clip: Clip, sources: Source[]): ClipClipboard {
+  return {
+    projectId,
+    sourceId: clip.source_id,
+    inFrame: clip.in_frame,
+    outFrame: clip.out_frame,
+    quickHash: sources.find((source) => source.id === clip.source_id)?.quick_hash ?? "",
+    freezeDuration: clip.freeze_duration_sec,
+    reverse: clip.reverse,
+  };
+}
+
+type EditorPageProps = {
+  projectId: number;
+  onBack: () => void;
+  clipClipboard: ClipClipboard | null;
+  setClipClipboard: (clipboard: ClipClipboard | null) => void;
+};
+
+export function EditorPage({ projectId, onBack, clipClipboard, setClipClipboard }: EditorPageProps) {
   const [sources, setSources] = useState<Source[]>([]);
   const [clips, setClips] = useState<Clip[]>([]);
   const [pxPerSecond, setPxPerSecond] = useState(60); // 时间线缩放：像素/秒(≈旧 pxPerFrame 2 × 30fps)
@@ -417,8 +446,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // O-06 磁吸对齐开关（默认开启，传给 Timeline 控制是否吸附到剪辑点/标记点）
   const [snapEnabled, setSnapEnabled] = useState(true);
 
-  // O-08 剪切板：存储被剪切的片段信息（source_id + in/out_frame + quick_hash），供跨项目粘贴使用
-  const [cutClipboard, setCutClipboard] = useState<{ sourceId: number; inFrame: number; outFrame: number; quickHash: string; freezeDuration?: number; reverse?: boolean } | null>(null);
+  const canPasteCrossProject = !!clipClipboard && clipClipboard.projectId !== projectId;
 
   // Task 5: Tab 模式（剪辑/移动/属性/AI/素材/导出），默认剪辑 Tab
   type TabKey = 'cut' | 'move' | 'props' | 'ai' | 'src' | 'export';
@@ -1095,7 +1123,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
   // 第二次点击会复用闭包内相同 selectedClipIds 发起第二次 API → 状态不一致。
   const deletingRef = useRef(false);
   // P1-FE-2 (v5.9): 粘贴防双击 ref，与 deletingRef 模式一致。
-  // 第一次点击 await 期间 cutClipboard 未清空，第二次点击会用相同 after_clip_id 插入重复片段。
+  // 粘贴请求完成前忽略重复点击，避免在同一位置插入重复片段。
   const pastingRef = useRef(false);
   useEffect(() => {
     if (currentGroupId !== 0) {
@@ -2309,123 +2337,71 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
     const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
-    const src = sources.find((s) => s.id === currentClip.source_id);
+    const clipboard = copyClip(projectId, currentClip, sources);
     try {
       await runEdit(writeScope, writeEpoch, () => cutClip(projectId, currentClip.id));
       // API 成功后才写入剪贴板，避免失败时污染(issue9)
-      setCutClipboard({
-        sourceId: currentClip.source_id,
-        inFrame: currentClip.in_frame,
-        outFrame: currentClip.out_frame,
-        freezeDuration: currentClip.freeze_duration_sec,
-        reverse: currentClip.reverse,
-        quickHash: src?.quick_hash ?? "",
-      });
+      setClipClipboard(clipboard);
       setCanUndo(true); setCanRedo(false); setLastAction("已剪切");
     } catch (e) {
+      if (getAttributeScope() !== writeScope) return;
       // 失败时清空剪贴板，避免跨项目粘贴使用过期数据(issue9)
-      setCutClipboard(null);
+      setClipClipboard(null);
       setLastError(formatError("剪切失败", "操作未能完成。建议：稍后重试。", e));
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
-
-  // ---- O-08 跨项目粘贴：从其他项目通过 quick_hash 匹配源后插入到当前项目 ----
-  const handlePasteCrossProject = useCallback(async () => {
-    const writeScope = getAttributeScope();
-    const writeEpoch = writeScope?.meta?.history_epoch;
-    if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
-    if (!currentClip) return;
-    // 剪贴板数据优先，否则用当前片段作为复制源
-    const cb = cutClipboard ?? {
-      sourceId: currentClip.source_id,
-      inFrame: currentClip.in_frame,
-      outFrame: currentClip.out_frame,
-        freezeDuration: currentClip.freeze_duration_sec,
-        reverse: currentClip.reverse,
-      quickHash: sources.find((s) => s.id === currentClip.source_id)?.quick_hash ?? "",
-    };
-    // v5.18: 剪切时 sources 可能尚未就绪导致 quickHash=""；粘贴时按 sourceId 回退解析
-    const resolvedHash =
-      cb.quickHash ||
-      sources.find((s) => s.id === cb.sourceId)?.quick_hash ||
-      "";
-    // v3.8 FE-V38-012: 校验 quickHash 非空，避免后端用空字符串查找必然失败返回不友好的 404
-    if (!resolvedHash) {
-      setLastError("源文件缺少快速哈希，无法跨项目粘贴");
-      clearErrorSoon();
-      return;
-    }
-    try {
-      const projects = await listProjects();
-      const target = projects.find((p) => p.id !== projectId);
-      if (!target) {
-        setLastError("没有其他项目可粘贴");
-        clearErrorSoon();
-        return;
-      }
-      await runEdit(writeScope, writeEpoch, () => pasteClipCrossProject(projectId, {
-        target_project_id: target.id,
-        quick_hash: resolvedHash,
-        in_frame: cb.inFrame,
-        out_frame: cb.outFrame,
-        ...(cb.freezeDuration ? { freeze_duration_sec: cb.freezeDuration } : {}),
-        ...(cb.reverse ? { reverse: true } : {}),
-        after_clip_id: currentClip.id,
-      }));
-      setCanUndo(true); setCanRedo(false); setLastAction("已跨项目粘贴");
-    } catch (e) {
-      setLastError(formatError("跨项目粘贴失败", "操作未能完成。建议：稍后重试，或检查源文件是否可访问。", e));
-    }
-    clearLastActionSoon(); clearErrorSoon();
-    refresh();
-  }, [online, currentClip, cutClipboard, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit]);
+  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit, setClipClipboard]);
 
   const handleCopy = useCallback(() => {
     if (!online) { setLastError("离线模式：只读"); return; }
     if (!currentClip) return;
-    const src = sources.find((s) => s.id === currentClip.source_id);
-    setCutClipboard({
-      sourceId: currentClip.source_id,
-      inFrame: currentClip.in_frame,
-      outFrame: currentClip.out_frame,
-        freezeDuration: currentClip.freeze_duration_sec,
-        reverse: currentClip.reverse,
-      quickHash: src?.quick_hash ?? "",
-    });
+    setClipClipboard(copyClip(projectId, currentClip, sources));
     setLastAction("已复制到剪贴板");
     clearLastActionSoon();
-  }, [online, currentClip, sources, clearLastActionSoon]);
+  }, [online, currentClip, sources, projectId, setClipClipboard, clearLastActionSoon]);
 
   const handlePaste = useCallback(async () => {
     const writeScope = getAttributeScope();
     const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; }
-    if (!cutClipboard) return;
+    if (!clipClipboard) return;
     // P1-FE-2 (v5.9): 防双击守卫，与 handleDelete deletingRef 模式一致
     if (pastingRef.current) return;
     pastingRef.current = true;
-    const afterId = currentClip ? currentClip.id : 0;
+    const range = {
+      in_frame: clipClipboard.inFrame,
+      out_frame: clipClipboard.outFrame,
+      ...(clipClipboard.freezeDuration ? { freeze_duration_sec: clipClipboard.freezeDuration } : {}),
+      ...(clipClipboard.reverse ? { reverse: true } : {}),
+      after_clip_id: currentClip?.id ?? 0,
+    };
     try {
-      await runEdit(writeScope, writeEpoch, () => pasteClip(projectId, {
-        source_id: cutClipboard.sourceId,
-        in_frame: cutClipboard.inFrame,
-        out_frame: cutClipboard.outFrame,
-        ...(cutClipboard.freezeDuration ? { freeze_duration_sec: cutClipboard.freezeDuration } : {}),
-        ...(cutClipboard.reverse ? { reverse: true } : {}),
-        after_clip_id: afterId,
-      }));
-      setCanUndo(true); setCanRedo(false); setLastAction("已粘贴");
+      if (canPasteCrossProject) {
+        // 素材列表可能晚于时间线上屏。复制时尚无指纹，则在粘贴时向源项目补查。
+        const quickHash = clipClipboard.quickHash ||
+          (await listSources(clipClipboard.projectId)).find((source) => source.id === clipClipboard.sourceId)?.quick_hash;
+        if (!quickHash) {
+          setLastError("源文件缺少快速哈希，无法跨项目粘贴");
+          clearErrorSoon();
+          return;
+        }
+        await runEdit(writeScope, writeEpoch, () => pasteClipCrossProject(projectId, { ...range, quick_hash: quickHash }));
+      } else {
+        await runEdit(writeScope, writeEpoch, () => pasteClip(projectId, { ...range, source_id: clipClipboard.sourceId }));
+      }
+      setCanUndo(true); setCanRedo(false); setLastAction(canPasteCrossProject ? "已跨项目粘贴" : "已粘贴");
     } catch (e) {
-      setLastError(formatError("粘贴失败", "操作未能完成。建议：稍后重试。", e));
+      setLastError(canPasteCrossProject
+        ? formatError("跨项目粘贴失败", "请确认当前项目已导入同一段原视频，再试一次。", e)
+        : formatError("粘贴失败", "操作未能完成。建议：稍后重试。", e));
       clearErrorSoon();
     } finally {
       pastingRef.current = false;
     }
     clearLastActionSoon();
     refresh();
-  }, [online, cutClipboard, currentClip, projectId, clearErrorSoon, clearLastActionSoon, refresh, getAttributeScope, runEdit]);
+  }, [online, clipClipboard, canPasteCrossProject, currentClip, projectId, clearErrorSoon, clearLastActionSoon, refresh, getAttributeScope, runEdit]);
 
   // ---- O-18 跳到上一剪辑点：跳到当前片段的起始剪辑点 ----
   const handleJumpPrevCut = useCallback(() => {
@@ -2765,7 +2741,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         onCut={handleCut}
         onCopy={handleCopy}
         onPaste={handlePaste}
-        canPaste={online && !!cutClipboard}
+        canPaste={online && !!clipClipboard}
         transformMode={transformMode}
         onSetTransformMode={handleSetTransformMode}
       />
@@ -2776,7 +2752,7 @@ export function EditorPage({ projectId, onBack }: { projectId: number; onBack: (
         <button disabled={!currentClip} onClick={handleJumpNextCut} title="中线跳到下一段的开头" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>下一段 ▶</button>
         <button disabled={!currentClip} onClick={handleJumpEnd} title="中线跳到时间线最末尾" style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>结尾 ⏭</button>
         <button disabled={!currentClip} onClick={toggleSnap} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }}>{snapEnabled ? "磁吸开" : "磁吸关"}</button>
-        <button disabled={!currentClip || !cutClipboard} onClick={handlePasteCrossProject} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }} title="将剪贴板内容粘贴到其他项目">跨项目粘贴</button>
+        <button disabled={!online || !canPasteCrossProject} onClick={handlePaste} style={{ fontSize: 12, padding: "6px 8px", minHeight: "var(--toolbar-min-h)" }} title={canPasteCrossProject ? "将剪贴板片段粘贴到当前项目" : "复制片段后，打开目标项目进行粘贴"}>跨项目粘贴</button>
       </div>
       </div>
 
