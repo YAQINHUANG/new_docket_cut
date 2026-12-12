@@ -173,6 +173,7 @@ function confirmedHistory(result: HistoryState, intent: HistoryIntent): boolean 
 }
 
 export type ClipClipboard = {
+  transform: TransformValues;
   projectId: number;
   sourceId: number;
   inFrame: number;
@@ -185,6 +186,7 @@ export type ClipClipboard = {
 function copyClip(projectId: number, clip: Clip, sources: Source[]): ClipClipboard {
   return {
     projectId,
+    transform: savedTransform(clip),
     sourceId: clip.source_id,
     inFrame: clip.in_frame,
     outFrame: clip.out_frame,
@@ -2370,6 +2372,7 @@ export function EditorPage({ projectId, onBack, clipClipboard, setClipClipboard 
     if (pastingRef.current) return;
     pastingRef.current = true;
     const range = {
+      ...clipClipboard.transform,
       in_frame: clipClipboard.inFrame,
       out_frame: clipClipboard.outFrame,
       ...(clipClipboard.freezeDuration ? { freeze_duration_sec: clipClipboard.freezeDuration } : {}),

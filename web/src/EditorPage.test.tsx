@@ -1882,14 +1882,16 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
   });
 
   it("复制源项目片段后，只向打开的目标项目提交粘贴", async () => {
+    const transform = { tx: 0.1, ty: -0.2, scale: 1.5, rotation: 90, fit_mode: "custom", flip_h: true, flip_v: true };
+    const sourceClip = { ...TEST_CLIP, ...transform };
     const targetClip = { ...TEST_CLIP, id: 12, source_id: 8 };
     mockListClips.mockImplementation((projectId: number) => Promise.resolve({
-      clips: [projectId === 1 ? TEST_CLIP : targetClip], can_undo: false, can_redo: false,
+      clips: [projectId === 1 ? sourceClip : targetClip], can_undo: false, can_redo: false,
     }));
     mockListSources.mockImplementation((projectId: number) => Promise.resolve([
       { id: projectId === 1 ? 5 : 8, status: "ready", duration_sec: 5, quick_hash: "abc" },
     ]));
-    mockClipAtSec.mockReturnValue(TEST_CLIP);
+    mockClipAtSec.mockReturnValue(sourceClip);
     const view = render(<EditorPage projectId={1} onBack={() => {}} />);
     await waitFor(() => expect(timelinePropsHolder.current?.sources).toEqual([
       { id: 5, status: "ready", duration_sec: 5, quick_hash: "abc" },
@@ -1903,7 +1905,7 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     await waitFor(() => expect(mockListClips).toHaveBeenCalledWith(2));
     fireEvent.click(screen.getByRole("button", { name: "跨项目粘贴" }));
     await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalledExactlyOnceWith(2, {
-      quick_hash: "abc", in_frame: 0, out_frame: 150, after_clip_id: 12,
+      quick_hash: "abc", in_frame: 0, out_frame: 150, after_clip_id: 12, ...transform,
     }));
     expect(mockCutClip).not.toHaveBeenCalled();
   });
@@ -1929,6 +1931,7 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     fireEvent.click(screen.getByRole("button", { name: "跨项目粘贴" }));
     await waitFor(() => expect(mockPasteClipCrossProject).toHaveBeenCalledExactlyOnceWith(2, {
       quick_hash: "abc", in_frame: 0, out_frame: 150, after_clip_id: 0,
+      tx: 0, ty: 0, scale: 1, rotation: 0, fit_mode: "custom", flip_h: false, flip_v: false,
     }));
     expect(mockListSources).toHaveBeenCalledWith(1);
   });
