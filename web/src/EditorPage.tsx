@@ -183,10 +183,15 @@ export type ClipClipboard = {
   reverse?: boolean;
 };
 
-function copyClip(projectId: number, clip: Clip, sources: Source[]): ClipClipboard {
+function currentTransform(clip: Clip, scope: AttributeScope | null): TransformValues {
+  const edit = scope?.transforms.get(clip.id);
+  return edit?.draft?.value ?? edit?.persisted ?? savedTransform(clip);
+}
+
+function copyClip(projectId: number, clip: Clip, sources: Source[], scope: AttributeScope | null): ClipClipboard {
   return {
     projectId,
-    transform: savedTransform(clip),
+    transform: { ...currentTransform(clip, scope) },
     sourceId: clip.source_id,
     inFrame: clip.in_frame,
     outFrame: clip.out_frame,
@@ -1028,8 +1033,7 @@ export function EditorPage({ projectId, onBack, clipClipboard, setClipClipboard 
   // 同片段的回执更新持久化值。若还有新草稿，编辑界面继续显示该草稿。
   useEffect(() => {
     if (currentClip) {
-      const edit = getAttributeScope()?.transforms.get(currentClip.id);
-      const { fit_mode, ...geometry } = edit?.draft?.value ?? edit?.persisted ?? savedTransform(currentClip);
+      const { fit_mode, ...geometry } = currentTransform(currentClip, getAttributeScope());
       /* eslint-disable react-hooks/set-state-in-effect -- 当前片段切换时需同步服务端持久化参数到本地编辑状态。 */
       setTransformState(geometry);
       setFitMode(fit_mode);
@@ -2339,7 +2343,13 @@ export function EditorPage({ projectId, onBack, clipClipboard, setClipClipboard 
     const writeEpoch = writeScope?.meta?.history_epoch;
     if (!online) { setLastError("离线模式：只读"); return; } // 离线只读禁用编辑(M-1)
     if (!currentClip) return;
-    const clipboard = copyClip(projectId, currentClip, sources);
+    const clipboard = copyClip(projectId, currentClip, sources, writeScope);
+    const edit = writeScope?.transforms.get(currentClip.id);
+    if (edit?.draft) {
+      await flushTransform(currentClip.id);
+      // 无变化也会返回 false。草稿仍在时保留原片段，避免撤销只能恢复旧构图。
+      if (edit.draft) return;
+    }
     try {
       await runEdit(writeScope, writeEpoch, () => cutClip(projectId, currentClip.id));
       // API 成功后才写入剪贴板，避免失败时污染(issue9)
@@ -2353,15 +2363,15 @@ export function EditorPage({ projectId, onBack, clipClipboard, setClipClipboard 
     }
     clearLastActionSoon(); clearErrorSoon();
     refresh();
-  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit, setClipClipboard]);
+  }, [online, currentClip, sources, clearLastActionSoon, clearErrorSoon, refresh, projectId, getAttributeScope, runEdit, setClipClipboard, flushTransform]);
 
   const handleCopy = useCallback(() => {
     if (!online) { setLastError("离线模式：只读"); return; }
     if (!currentClip) return;
-    setClipClipboard(copyClip(projectId, currentClip, sources));
+    setClipClipboard(copyClip(projectId, currentClip, sources, getAttributeScope()));
     setLastAction("已复制到剪贴板");
     clearLastActionSoon();
-  }, [online, currentClip, sources, projectId, setClipClipboard, clearLastActionSoon]);
+  }, [online, currentClip, sources, projectId, setClipClipboard, clearLastActionSoon, getAttributeScope]);
 
   const handlePaste = useCallback(async () => {
     const writeScope = getAttributeScope();

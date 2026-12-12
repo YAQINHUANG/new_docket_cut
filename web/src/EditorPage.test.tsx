@@ -452,6 +452,23 @@ describe("F2_HISTORY_UI_SYNC_20261021 同片段历史与未保存属性", () => 
   });
   afterEach(() => { vi.useRealTimers(); });
 
+  it.each(["待保存", "保存中", "保存失败"])("变换%s时剪切只在确认保存后删除片段", async (state) => {
+    await mount();
+    vi.useFakeTimers();
+    const save = deferred<object>();
+    mockSetTransform.mockReturnValueOnce(save.promise);
+    act(() => { (paramPropsHolder.current!.onChange as (t: typeof changedTransform) => void)(changedTransform); });
+    if (state === "保存中") await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    fireEvent.click(screen.getByText("剪切"));
+    expect(mockSetTransform).toHaveBeenCalledTimes(1);
+    expect(mockCutClip).not.toHaveBeenCalled();
+    await act(async () => {
+      if (state === "保存失败") save.reject(new Error("保存失败"));
+      else save.resolve({ clips: [{ ...TEST_CLIP, ...changedTransform }], changed: state === "待保存" });
+    });
+    expect(mockCutClip).toHaveBeenCalledTimes(state === "保存失败" ? 0 : 1);
+  });
+
   it("undo新clips落地才同步同ID音量与静音，redo保留零音量", async () => {
     await mount({ ...TEST_CLIP, volume: 0, muted: true });
     const undoResponse = deferred<HistoryResult>();
@@ -1881,9 +1898,9 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
     expect(mockCutClip).toHaveBeenCalledWith(1, 9);
   });
 
-  it("复制源项目片段后，只向打开的目标项目提交粘贴", async () => {
+  it.each(["已保存", "待保存"])("复制%s的画面快照后，只向打开的目标项目提交粘贴", async (state) => {
     const transform = { tx: 0.1, ty: -0.2, scale: 1.5, rotation: 90, fit_mode: "custom", flip_h: true, flip_v: true };
-    const sourceClip = { ...TEST_CLIP, ...transform };
+    const sourceClip = state === "已保存" ? { ...TEST_CLIP, ...transform } : TEST_CLIP;
     const targetClip = { ...TEST_CLIP, id: 12, source_id: 8 };
     mockListClips.mockImplementation((projectId: number) => Promise.resolve({
       clips: [projectId === 1 ? sourceClip : targetClip], can_undo: false, can_redo: false,
@@ -1897,6 +1914,9 @@ describe("EditorPage 剪切/跨项目粘贴 (O-08)", () => {
       { id: 5, status: "ready", duration_sec: 5, quick_hash: "abc" },
     ]));
 
+    if (state === "待保存") {
+      act(() => { (paramPropsHolder.current!.onChange as (t: typeof transform) => void)(transform); });
+    }
     fireEvent.click(screen.getByRole("button", { name: /^复制$/ }));
     expect(screen.getByRole("button", { name: "跨项目粘贴" })).toBeDisabled();
 
