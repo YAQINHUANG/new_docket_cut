@@ -1,21 +1,38 @@
-# Docket Cut RC1 阶段二试用清单
+# Docket Cut 阶段二真机试用清单
 
-试用版为 `v1.0.0-rc1`（`7a2dbd2`），需要 Intel 或 AMD 64 位飞牛 NAS。安装包和镜像已发布，已核验可直接下载。飞牛安装、安卓真机和弱网试用在阶段二记录。[RC1 发布页](https://github.com/YAQINHUANG/new_docket_cut/releases/tag/v1.0.0-rc1)
+**修订历史：**
+
+- V1（2026-12-11）：RC1 安装与八项试用流程。
+- V2（2026-12-12）：改用修复粘贴的离线候选，补充画面对照、编码与回退步骤。
+
+本轮只用离线包 `docket-cut-stage2.20261212.1.tar.gz`，镜像为 `docket-cut:stage2.20261212.1`（Linux amd64）。已发布的 RC1 和旧镜像 `rc1-paste-fix` 均缺少本次修复。不要用旧包、旧上传脚本或在线拉取替换候选。真机验收尚未完成。
 
 ## 在飞牛上装好并登录
 
-1. 下载 `docket-cut-v1.0.0-rc1.tar.gz`，在飞牛「文件管理」里解压到一个新的应用目录。打开里面的 `docket-cut` 文件夹。[下载安装包](https://github.com/YAQINHUANG/new_docket_cut/releases/download/v1.0.0-rc1/docket-cut-v1.0.0-rc1.tar.gz)
-2. 在这个文件夹里建 `media` 和 `data` 两个目录，把 `config.example.yaml` 复制成 `config.yaml`。放 3–5 段有声试用视频的副本到 `media`，至少有一段竖屏、一段 4K、一段超过 5 分钟。用飞牛的本机硬盘存放 `data`。
-3. 在飞牛终端执行下面一行生成密码哈希。输入你自己选的密码并按回车，将输出的一整行粘贴进 `config.yaml` 的 `password_hash` 引号里。登录时用你选的原密码。[密码设置说明](https://github.com/YAQINHUANG/new_docket_cut/blob/v1.0.0-rc1/docs/install/README.md#2-准备目录和密码)
+1. 恢复部署授权后，先核对已有容器、目录和端口。将离线包解到全新目录，进入其中的 `docket-cut`。确认项目名 `docket-cut-stage2-1212` 和端口 18123 空闲，如有冲突先换用空闲值。
+2. 在 NAS 本机硬盘上建立独立的 `data` 和 `media`，将 `config.example.yaml` 复制为 `config.yaml`。只在 `media` 放 3–5 段有声试用副本，包含竖屏、4K 和超过 5 分钟的视频。容器只读挂载该目录。
+3. 在该目录执行以下命令。输入自选密码，把输出的完整哈希填入 `config.yaml` 的 `password_hash` 引号中。
 
    ```sh
-   docker run --rm -it ghcr.io/yaqinhuang/new_docket_cut:v1.0.0-rc1 /app/hashpw
+   docker load -i image.tar
+   docker run --rm -it docket-cut:stage2.20261212.1 /app/hashpw
    ```
 
-4. 打开飞牛「Docker」→「Compose」→「新增项目」。首次安装可用项目名 `docket-cut`，选择解压的文件夹和其中的 `docker-compose.yml`，然后部署。等「容器」列表里的应用显示正在运行。[飞牛界面启动步骤](https://github.com/YAQINHUANG/new_docket_cut/blob/v1.0.0-rc1/docs/install/README.md#3-启动应用)
-5. 同一 Wi-Fi 下，先在电脑 Chrome，再在安卓 Chrome 打开 `http://飞牛的局域网地址:8080`。用 `admin` 和刚选的密码登录。进入编辑页的「预览设置」，检查「数据目录自检」和当前编码方式。[首次登录](https://github.com/YAQINHUANG/new_docket_cut/blob/v1.0.0-rc1/docs/install/README.md#4-在安卓-chrome-登录和试剪)
+4. 执行以下命令，确认第一行输出的镜像名与本清单一致后再启动。脚本检测到 Intel 渲染设备时会加载核显映射。
 
-如果已经装过旧版并想带入项目，先按正式说明备份旧数据并恢复到新目录，再把新版指向恢复出的副本。[升级与回退](https://github.com/YAQINHUANG/new_docket_cut/blob/v1.0.0-rc1/docs/install/README.md#7-升级与回退)
+   ```sh
+   ./scripts/compose.sh config --images
+   ./scripts/compose.sh up -d --pull never --no-build
+   ./scripts/compose.sh ps
+   ```
+
+5. 在同一 Wi-Fi 下访问 `http://飞牛的局域网地址:18123`（端口以实际配置为准），用 `admin` 和自选密码登录。检查「预览设置」里的数据目录自检、素材可读性和编码器自检。自动模式用 H.264，另试手选 HEVC QSV，按实际导出记录编码器、耗时或失败原因。设置页显示 QSV 不能证明硬编成功。
+
+停止试用用 `./scripts/compose.sh stop app`，保留目录和数据。需要回退时从原目录启动原应用，不让旧版读写试用数据。沿用[备份与恢复说明](https://github.com/YAQINHUANG/new_docket_cut/blob/v1.0.0-rc1/docs/install/README.md#7-升级与回退)，恢复到新目录。
+
+## 第一轮快速体验
+
+预留 30–45 分钟。登录新建项目，多选导入，添加、分割、删除和排序。把一段旋转 90°、镜像、缩放并平移，保存后复制或剪切，分别在本项目和已导入同一素材的另一项目粘贴。检查一次撤销、重做和重开，导出 1080p 对比两段同一位置的方向、构图与声音。在实体安卓 Chrome 竖屏操作一遍。
 
 ## 逐项试用
 
@@ -23,7 +40,7 @@
 
 | 项目 | 怎么试 | 应该看到什么 |
 | --- | --- | --- |
-| 1 登录与导入 | 登录、新建「RC1 试剪」。在「素材」里从 NAS 多选视频并导入。长片还在准备时，先用已经就绪的素材剪几下。 | 视频逐段变为就绪。等待时还能编辑已就绪的片段。 |
+| 1 登录与导入 | 登录、新建「阶段二试剪」。在「素材」里从 NAS 多选视频并导入。长片还在准备时，先用已经就绪的素材剪几下。 | 视频逐段变为就绪。等待时还能编辑已就绪的片段。 |
 | 2 时间线与剪辑 | 分别试「插入到当前之后」和「追加到末尾」。滑动时间线定位，试分割、删除片段、拖动换顺序、和下一段合并、「副本」、复制和粘贴、剪切和粘贴、跨项目粘贴、替换片段、复制和粘贴属性、跳到剪辑点。可先分割同一视频，再用分出的相邻两段试合并。 | 播放头在中间，时间线从它底下滚动。选中片段有工具条，删掉片段后后面自动补齐。接近剪辑点时会吸附、有辅助线，手机支持振动时能感到提示。操作后的顺序和画面符合预期。 |
 | 3 画面变换 | 切换横竖比例。在手机预览里双指缩放、旋转和平移，再在「属性」里调整数值，试一次旋转 90°、镜像与翻转。 | 改预览时面板数值随动，改面板时画面也随动。 |
 | 4 播放与定位 | 播放、暂停、全屏、拖时间线定位，再逐帧前后走。 | 松手后停在选中的画面。逐帧只走一帧，时间码与当前位置一致，显示向下取整。 |
