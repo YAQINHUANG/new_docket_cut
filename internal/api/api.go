@@ -6948,6 +6948,13 @@ func (s *server) pasteHandler(c *gin.Context) {
 		FreezeDurationSec float64 `json:"freeze_duration_sec"`
 		Reverse           bool    `json:"reverse"`
 		QuickHash         string  `json:"quick_hash,omitempty"`
+		TX                float64 `json:"tx"`
+		TY                float64 `json:"ty"`
+		Scale             float64 `json:"scale"`
+		Rotation          float64 `json:"rotation"`
+		FitMode           string  `json:"fit_mode"`
+		FlipH             bool    `json:"flip_h"`
+		FlipV             bool    `json:"flip_v"`
 		TargetProjectID   int64   `json:"target_project_id,omitempty"` // O-08 跨项目粘贴：在该项目内按 quick_hash 查找源
 	}
 	if err := c.BindJSON(&body); err != nil {
@@ -7046,7 +7053,12 @@ func (s *server) pasteHandler(c *gin.Context) {
 		return
 	}
 	clips, err := s.editWithHistory(c, pid, func(tcs []timeline.TClip) ([]timeline.TClip, error) {
-		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps, Volume: 1, Reverse: body.Reverse, FreezeDurationSec: body.FreezeDurationSec})
+		return timeline.InsertAfter(tcs, body.AfterClipID, timeline.TClip{
+			SourceID: sid, In: body.InFrame, Out: outFrame, FrameFPS: clipFps,
+			Volume: 1, Reverse: body.Reverse, FreezeDurationSec: body.FreezeDurationSec,
+			TX: body.TX, TY: body.TY, Scale: body.Scale, Rotation: body.Rotation,
+			FitMode: body.FitMode, FlipH: body.FlipH, FlipV: body.FlipV,
+		})
 	})
 	if err != nil {
 		if writeHistoryFenceError(c, err) {

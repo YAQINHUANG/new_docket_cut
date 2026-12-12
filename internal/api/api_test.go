@@ -2742,7 +2742,8 @@ func TestPasteClipCrossProject(t *testing.T) {
 	anchor := decodeClips(get(fmt.Sprintf("/projects/%d/clips", projB.ID)))[0]
 
 	// 跨项目粘贴：在 B 中插入片段，source 从 A 通过 quick_hash 查找
-	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":%d}`,
+	body := fmt.Sprintf(`{"target_project_id":%d,"quick_hash":"hashA","in_frame":0,"out_frame":0,"after_clip_id":%d,
+		"tx":0.1,"ty":-0.2,"scale":1.5,"rotation":90,"fit_mode":"custom","flip_h":true,"flip_v":true}`,
 		projA.ID, anchor.ID)
 	r := post(fmt.Sprintf("/projects/%d/clips/paste", projB.ID), body)
 	if r.StatusCode != 200 {
@@ -2757,6 +2758,10 @@ func TestPasteClipCrossProject(t *testing.T) {
 	}
 	if pasted == nil {
 		t.Fatal("未找到粘贴出的新片段")
+	}
+	if pasted.TX != 0.1 || pasted.TY != -0.2 || pasted.Scale != 1.5 || pasted.Rotation != 90 ||
+		pasted.FitMode != "custom" || !pasted.FlipH || !pasted.FlipV {
+		t.Fatalf("粘贴丢失画面变换: %+v", pasted)
 	}
 	// P1-A: 跨项目粘贴时源应复制到当前项目(B)，新片段引用本地副本而非 A 中源(防孤儿引用)
 	if pasted.SourceID == srcA.ID {

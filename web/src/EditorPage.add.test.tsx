@@ -26,7 +26,7 @@ vi.mock("./api", async (orig) => {
   };
 });
 
-import { EditorPage } from "./EditorPage";
+import { EditorPageWithClipboard as EditorPage } from "./EditorPage.test-support";
 
 describe("EditorPage 素材库追加", () => {
   beforeEach(() => { vi.clearAllMocks(); });

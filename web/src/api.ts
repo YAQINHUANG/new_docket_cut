@@ -102,7 +102,7 @@ export type Clip = {
   reverse?: boolean;
   freeze_duration_sec?: number;
 };
-export type ClipTransform = {
+type ClipGeometry = {
   tx: number;
   ty: number;
   scale: number;
@@ -110,6 +110,8 @@ export type ClipTransform = {
   fit_mode: string;
   flip_h: boolean;
   flip_v: boolean;
+};
+export type ClipTransform = ClipGeometry & {
   brightness?: number;
   contrast?: number;
   saturation?: number;
@@ -284,7 +286,7 @@ export const appendClip = (pid: number, sourceId: number) =>
 // 粘贴片段：在指定片段后插入新片段（out_frame<=0 由后端按源全时长计算）
 export const pasteClip = (
   pid: number,
-  data: {
+  data: Partial<ClipGeometry> & {
     source_id: number;
     in_frame: number;
     out_frame: number;
@@ -296,11 +298,11 @@ export const pasteClip = (
   post(apiUrl(`/api/projects/${pid}/clips/paste`), data).then(
     j<{ clips: Clip[] }>,
   );
-// O-08 跨项目粘贴：通过 quick_hash 在 target_project_id 项目查找匹配源后插入到当前项目
+// O-08 跨项目粘贴：通过 quick_hash 匹配素材并插入 pid 项目，默认在 pid 内匹配。
 export const pasteClipCrossProject = (
   pid: number,
-  data: {
-    target_project_id: number;
+  data: Partial<ClipGeometry> & {
+    target_project_id?: number;
     quick_hash: string;
     in_frame: number;
     out_frame: number;

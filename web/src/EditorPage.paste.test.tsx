@@ -32,7 +32,7 @@ vi.mock("./api", async (orig) => {
   };
 });
 
-import { EditorPage } from "./EditorPage";
+import { EditorPageWithClipboard as EditorPage } from "./EditorPage.test-support";
 import * as api from "./api";
 
 describe("EditorPage 粘贴属性", () => {
